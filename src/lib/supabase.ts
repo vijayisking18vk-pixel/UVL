@@ -18,8 +18,12 @@ export const supabaseAdmin = supabase;
 export async function checkSupabaseConnection(): Promise<{ connected: boolean; message?: string }> {
   try {
     const { error } = await supabase.from('users').select('id', { head: true });
-    if (error && error.code !== '42P01' && (error.message?.includes('FetchError') || error.code === '42501')) {
-      return { connected: false, message: error.message };
+    if (error) {
+      // 42P01 means table does not exist yet in Postgres, but database server is online and connected
+      if (error.code === '42P01') {
+        return { connected: true };
+      }
+      return { connected: false, message: error.message || 'Database connection failed' };
     }
     return { connected: true };
   } catch (err: unknown) {
