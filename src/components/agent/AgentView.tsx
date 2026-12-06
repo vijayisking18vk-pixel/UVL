@@ -156,28 +156,28 @@ export const AgentView: React.FC = () => {
   // Quick Action / Prompt Suggestions (Direct Execution into Workspace)
   const quickPrompts = [
     {
-      title: 'Record Company Earning',
-      prompt: 'Record company earning of ₹2,50,000 from Client Retainer for Autonomous Drone Navigation Pilot.'
+      title: 'Record Client Retainer',
+      prompt: 'Record company earning of ₹2,50,000 from Client Retainer for Digital Distribution Pilot.'
     },
     {
-      title: 'Record Operational Expense',
-      prompt: 'Record an expense of ₹38,500 for Cloud GPU Compute Clusters under Software category.'
+      title: 'Record Ad Spend Expense',
+      prompt: 'Record an expense of ₹38,500 for Meta & Google Ads Campaign under Marketing category.'
     },
     {
       title: 'Create Urgent Task',
-      prompt: 'Create a high-priority task for Vijayrajkumar titled "Audit Operator Security PINs & Biometric Enclaves" due tomorrow.'
+      prompt: 'Create a high-priority task for Vijayrajkumar titled "Review Chennai Launch Creatives & Tracking Links" due tomorrow.'
     },
     {
-      title: 'Schedule Investor Sync',
-      prompt: 'Schedule an investor pitch sync with Peak XV Partners for tomorrow at 4:00 PM.'
+      title: 'Schedule Campaign Sync',
+      prompt: 'Schedule a distribution strategy sync with Vijayrajkumar for tomorrow at 4:00 PM.'
     },
     {
-      title: 'Draft Strategic Memo',
-      prompt: 'Draft an executive team briefing note in our wiki regarding our Supabase multimedia architecture.'
+      title: 'Draft Distribution Brief',
+      prompt: 'Draft an executive campaign briefing note in our wiki covering digital and physical distribution milestones.'
     },
     {
-      title: 'Workspace Health & Runway',
-      prompt: 'Analyze our net cash position, company earnings vs burn in ₹ INR, and team velocity.'
+      title: 'Workspace Health & Treasury',
+      prompt: 'Analyze our net cash position, client retainers vs campaign burn in ₹ INR, and delivery velocity.'
     }
   ];
 
@@ -220,7 +220,7 @@ export const AgentView: React.FC = () => {
     }
   };
 
-  // Send Message (Direct Unfoundy Style, Zero Approval Required)
+  // Send Message (Direct DaaS AI Style, Zero Approval Required)
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputText).trim();
     if (!text || isSending) return;
@@ -231,7 +231,7 @@ export const AgentView: React.FC = () => {
     try {
       await sendAgentChatMessage(text);
     } catch (err) {
-      console.error('Failed to send message to Unfoundy:', err);
+      console.error('Failed to send message to DaaS AI:', err);
     } finally {
       setIsSending(false);
     }
@@ -286,6 +286,7 @@ export const AgentView: React.FC = () => {
       case 'notes': return <FileText size={13} className="text-black" />;
       case 'chat': return <MessageSquare size={13} className="text-black" />;
       case 'expenses': return <IndianRupee size={13} className="text-[#6E6E73]" />;
+      case 'clients':
       case 'investors': return <Briefcase size={13} className="text-[#6E6E73]" />;
       default: return <Layers size={13} className="text-[#6E6E73]" />;
     }
@@ -300,35 +301,35 @@ export const AgentView: React.FC = () => {
             <div className="text-xs font-medium text-[#6E6E73] mb-2.5 flex items-center gap-2">
               <span>Autonomous Intelligence</span>
               <span>•</span>
-              <span className="text-black font-semibold">Unfoundy Core</span>
+              <span className="text-black font-semibold">DaaS AI Core</span>
               <span>•</span>
               <span>Direct Execution</span>
             </div>
             <h1 className="font-serif text-3xl sm:text-4xl text-black font-normal tracking-tight">
-              Unfoundy AI engine.
+              DaaS AI engine.
             </h1>
             <p className="text-[#6E6E73] text-sm sm:text-base mt-2 max-w-2xl leading-relaxed font-sans">
-              Autonomous execution engine for Unfounded Venture Lab. Directives across tasks, calendar, treasury, and notes are executed immediately with zero approval required.
+              Autonomous execution engine for DaaS.media HQ. Directives across tasks, calendar, treasury, and notes are executed immediately with zero approval required.
             </p>
           </div>
 
           {/* Engine Status & Badges */}
           <div className="flex items-center gap-2 flex-wrap">
             <div className="px-3.5 py-1.5 rounded-full border border-[#E5E5E7] bg-[#F5F5F7] flex items-center gap-2 text-xs font-medium text-black">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Unfoundy</span>
-              <span className="text-[#6E6E73]">/UNFOUNDY-AI</span>
+              <span className="w-2 h-2 rounded-full bg-[#ff86be] animate-pulse" />
+              <span>DaaS AI</span>
+              <span className="text-[#6E6E73]">/DAAS-AI</span>
             </div>
             <div className="px-3.5 py-1.5 rounded-full border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-800">
               Direct Execution Mode
             </div>
             <div className="px-3.5 py-1.5 rounded-full border border-[#E5E5E7] bg-[#F5F5F7] text-xs font-medium text-[#6E6E73]">
-              Executive Intelligence
+              Distribution Intelligence
             </div>
           </div>
         </div>
 
-        {/* Sub-Tab Navigation Bar (Apple Segmented Pill) */}
+        {/* Sub-Tab Navigation Bar (Segmented Pill) */}
         <div className="mt-8">
           <div className="inline-flex p-1 bg-[#F5F5F7] border border-[#E5E5E7] rounded-full overflow-x-auto max-w-full text-xs font-medium">
             <button
@@ -340,7 +341,7 @@ export const AgentView: React.FC = () => {
               }`}
             >
               <Bot size={14} />
-              <span>Unfoundy Chat</span>
+              <span>DaaS AI Chat</span>
             </button>
 
             <button
@@ -449,7 +450,7 @@ export const AgentView: React.FC = () => {
                       msg.sender === 'user' ? 'border-white/20 text-white/70' : 'border-[#E5E5E7] text-[#6E6E73]'
                     }`}>
                       <span className="font-semibold tracking-wide">
-                        {msg.sender === 'user' ? currentUser.name : 'Unfoundy Core'}
+                        {msg.sender === 'user' ? currentUser.name : 'DaaS AI Core'}
                       </span>
                       <div className="flex items-center gap-2">
                         <span>{msg.timestamp}</span>
@@ -501,11 +502,11 @@ export const AgentView: React.FC = () => {
                               <button
                                 onClick={() => {
                                   sound.click();
-                                  setActiveTab(action.module);
+                                  setActiveTab(action.module === 'investors' ? 'clients' : action.module);
                                 }}
                                 className="text-xs font-medium text-black hover:underline flex items-center gap-1 shrink-0 ml-2"
                               >
-                                <span>Open {action.module}</span>
+                                <span>Open {action.module === 'investors' ? 'clients' : action.module}</span>
                                 <ExternalLink size={11} />
                               </button>
                             </div>
@@ -532,7 +533,7 @@ export const AgentView: React.FC = () => {
                   </div>
                   <div className="p-4 rounded-2xl bg-[#F5F5F7] border border-[#E5E5E7] text-black text-xs font-medium flex items-center gap-3">
                     <span className="w-2 h-2 rounded-full bg-black animate-ping" />
-                    <span>Unfoundy is processing & executing actions autonomously...</span>
+                    <span>DaaS AI is processing & executing actions autonomously...</span>
                   </div>
                 </div>
               )}
@@ -540,15 +541,15 @@ export const AgentView: React.FC = () => {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Sticky Prompt Input Bar (Unfoundy Execution Interface) */}
+            {/* Sticky Prompt Input Bar (DaaS AI Execution Interface) */}
             <div className="p-4 sm:p-5 border-t border-[#E5E5E7] bg-white space-y-3">
               {/* Quick Assessment & Intelligence Chips */}
               <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar text-xs">
                 {[
-                  { label: '📊 Venture Status Assessment', prompt: 'Assess our current venture status, tasks, and financials, and deliver an executive report.' },
-                  { label: '💰 Treasury & Runway Audit', prompt: 'Audit our Money Tracker cash flows, lifetime earnings, burn rate, and runway in INR.' },
+                  { label: '📊 HQ Status Assessment', prompt: 'Assess our current distribution status, tasks, and financials, and deliver an executive report.' },
+                  { label: '💰 Treasury & Spend Audit', prompt: 'Audit our Money Tracker cash flows, retainers, ad spend, and net position in INR.' },
                   { label: '⚡ Sprint & Blockers Review', prompt: 'Review our active sprint tasks, completion velocity, and unblock any critical bottlenecks.' },
-                  { label: '🤝 Investor Pipeline Review', prompt: 'Analyze our investor pipeline, deal stages, and total prospective capital.' }
+                  { label: '🤝 Client Pipeline Review', prompt: 'Analyze our client pipeline, retainer stages, and active distribution budgets.' }
                 ].map((chip) => (
                   <button
                     key={chip.label}
@@ -571,7 +572,7 @@ export const AgentView: React.FC = () => {
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="Message Unfoundy... (e.g. 'Create task for motor telemetry' or 'Record earning of ₹2,50,000')"
+                  placeholder="Message DaaS AI... (e.g. 'Create task for campaign launch' or 'Record earning of ₹2,50,000')"
                   className="w-full bg-transparent text-black text-sm focus:outline-none resize-none placeholder-[#6E6E73] leading-relaxed max-h-36 font-sans px-1"
                 />
 
@@ -608,7 +609,7 @@ export const AgentView: React.FC = () => {
               {/* Bottom Metadata & Controls */}
               <div className="flex items-center justify-between text-xs text-[#6E6E73] px-1">
                 <div className="flex items-center gap-2.5 flex-wrap">
-                  <span className="font-medium text-black">Direct Unfoundy Mode</span>
+                  <span className="font-medium text-black">Direct DaaS AI Mode</span>
                   <span>•</span>
                   <span>Zero Admin Approval</span>
                   <span>•</span>
@@ -641,7 +642,7 @@ export const AgentView: React.FC = () => {
                 Executive Synthesis Engine
               </h3>
               <p className="text-[#6E6E73] text-xs sm:text-sm mt-1">
-                Compile autonomous intelligence syntheses across engineering tasks, financial burn in ₹ INR, and institutional investor pipelines.
+                Compile autonomous intelligence syntheses across deliverables, financial spend in ₹ INR, and client retainers.
               </p>
             </div>
 
@@ -714,7 +715,7 @@ export const AgentView: React.FC = () => {
                       </span>
                     </div>
                     <div className="p-4 rounded-2xl border border-[#E5E5E7] bg-[#F5F5F7] text-center">
-                      <span className="text-xs text-[#6E6E73] font-medium block">Investor Leads</span>
+                      <span className="text-xs text-[#6E6E73] font-medium block">Active Clients</span>
                       <span className="text-xl font-medium text-black mt-1 block">
                         {selectedReport.metrics.activeLeads}
                       </span>
@@ -785,7 +786,7 @@ export const AgentView: React.FC = () => {
                   Autonomous Activity Ledger
                 </h3>
                 <p className="text-[#6E6E73] text-xs sm:text-sm mt-0.5">
-                  Transparent, tamper-evident log of all direct actions, tasks, and calendar events executed by Unfoundy.
+                  Transparent, tamper-evident log of all direct actions, tasks, and calendar events executed by DaaS AI.
                 </p>
               </div>
               <span className="text-xs text-[#6E6E73] font-mono">
@@ -840,7 +841,7 @@ export const AgentView: React.FC = () => {
           <div className="border border-[#E5E5E7] bg-white rounded-3xl p-6 sm:p-8 space-y-6 shadow-xs">
             <div className="pb-4 border-b border-[#E5E5E7]">
               <h3 className="font-serif text-lg font-normal text-black">
-                Unfoundy AI Configuration
+                DaaS AI Configuration
               </h3>
               <p className="text-[#6E6E73] text-xs sm:text-sm mt-0.5">
                 Configure agent autonomy, naming, and operational announcement enclaves.

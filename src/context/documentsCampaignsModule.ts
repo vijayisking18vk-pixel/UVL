@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import {
   UVLDocument,
@@ -14,12 +14,15 @@ import {
   UVLAppEvent,
   UVLAttributionPolicy,
   CampaignMetricsRow,
-  UVLAuditLog
+  UVLAuditLog,
+  LinkRetargetingPixels,
+  LinkSocialPreview
 } from '../types';
 import { inspectAndProcessPDF } from '../lib/pdfHelper';
 import {
   uploadDocumentStorage,
   hashDocumentPassword,
+  verifyDocumentPassword,
   generateSecureShareToken
 } from '../lib/documentStorage';
 import {
@@ -30,12 +33,51 @@ import {
   computeCampaignMetrics
 } from '../lib/campaignAttribution';
 import { generateQRCodeDataUrl } from '../lib/qrCodeHelper';
+import {
+  BulkLinkCsvRow,
+  detectDeviceProfile,
+  hasDangerousScheme,
+  inferCountryFromTimezoneAndLocale,
+  isSafePublicHttpUrl,
+  normalizeHttpUrl,
+  resolveLinkDestination,
+  sanitizePixelIds
+} from '../lib/linklyEngine';
 import { sound } from '../utils/sound';
+import { ensureCleanDaasWorkspaceEpoch } from '../lib/workspaceReset';
+
+function normalizeClickRecord(ck: any): UVLClickEvent {
+  return {
+    id: ck.id,
+    trackingLinkId: ck.trackingLinkId || ck.tracking_link_id || '',
+    campaignId: ck.campaignId || ck.campaign_id || '',
+    appId: ck.appId || ck.app_id || '',
+    attributionToken: ck.attributionToken || ck.attribution_token || '',
+    timestamp: ck.timestamp || new Date().toISOString(),
+    ipHash: ck.ipHash || ck.ip_hash || 'ip_anonymous',
+    userAgent: ck.userAgent ?? ck.user_agent,
+    browser: ck.browser,
+    os: ck.os,
+    platform: ck.platform,
+    referrer: ck.referrer,
+    coarseGeo: ck.coarseGeo ?? ck.coarse_geo,
+    country: ck.country,
+    city: ck.city,
+    deviceType: ck.deviceType ?? ck.device_type,
+    rotatorVariantId: ck.rotatorVariantId ?? ck.rotator_variant_id,
+    rotatorVariantLabel: ck.rotatorVariantLabel ?? ck.rotator_variant_label,
+    redirectTargetUrl: ck.redirectTargetUrl ?? ck.redirect_target_url,
+    triggeredWebhook: ck.triggeredWebhook ?? ck.triggered_webhook,
+    isSuspectedBot: Boolean(ck.isSuspectedBot ?? ck.is_suspected_bot)
+  };
+}
 
 const DOCS_STORAGE_KEY = 'UVL_DOCUMENTS_STATE_V1';
 const CAMPAIGNS_STORAGE_KEY = 'UVL_CAMPAIGNS_STATE_V1';
 
 export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar: boolean) {
+  ensureCleanDaasWorkspaceEpoch();
+
   // ----------------------------------------------------
   // DOCUMENTS MODULE STATE
   // ----------------------------------------------------
@@ -164,6 +206,11 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
     }
   });
 
+  const clickEventsRef = useRef<UVLClickEvent[]>(clickEvents);
+  useEffect(() => {
+    clickEventsRef.current = clickEvents;
+  }, [clickEvents]);
+
   // ----------------------------------------------------
   // LOCAL CACHE PERSISTENCE
   // ----------------------------------------------------
@@ -254,7 +301,7 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
               expiresAt: l.expires_at,
               revokedAt: l.revoked_at,
               revokedBy: l.revoked_by,
-              passwordProtected: l.password_protected,
+              passwordProtected: l.password_protected ?? Boolean(l.password_hash),
               passwordHash: l.password_hash,
               requireEmail: l.require_email,
               requireVerifiedEmail: l.require_verified_email,
@@ -398,24 +445,7 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
         // Sync Clicks
         const { data: dbClicks } = await supabase.from('campaign_clicks').select('*');
         if (mounted && dbClicks && dbClicks.length > 0) {
-          setClickEvents(
-            dbClicks.map(ck => ({
-              id: ck.id,
-              trackingLinkId: ck.tracking_link_id,
-              campaignId: ck.campaign_id,
-              appId: ck.app_id,
-              attributionToken: ck.attribution_token,
-              timestamp: ck.timestamp,
-              ipHash: ck.ip_hash,
-              userAgent: ck.user_agent,
-              browser: ck.browser,
-              os: ck.os,
-              platform: ck.platform,
-              referrer: ck.referrer,
-              coarseGeo: ck.coarse_geo,
-              isSuspectedBot: ck.is_suspected_bot
-            }))
-          );
+          setClickEvents(dbClicks.map(ck => normalizeClickRecord(ck)));
         }
 
         // Sync App Events
@@ -472,7 +502,7 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
                 else if (r.type === 'uvl_campaign_app') cloudApps.push(parsed);
                 else if (r.type === 'uvl_campaign') cloudCamps.push(parsed);
                 else if (r.type === 'uvl_tracking_link') cloudTrackLinks.push(parsed);
-                else if (r.type === 'uvl_click_event') cloudClicks.push(parsed);
+                else if (r.type === 'uvl_click_event') cloudClicks.push(normalizeClickRecord(parsed));
                 else if (r.type === 'uvl_app_event') cloudAppEvents.push(parsed);
               } catch {}
             }
@@ -480,7 +510,10 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
             if (cloudDocs.length > 0) {
               setDocuments(prev => {
                 const map = new Map(prev.map(d => [d.id, d]));
-                cloudDocs.forEach(d => map.set(d.id, d));
+                cloudDocs.forEach(d => {
+                  const existing = map.get(d.id);
+                  map.set(d.id, existing ? { ...existing, ...d } : d);
+                });
                 return Array.from(map.values());
               });
             }
@@ -494,7 +527,10 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
             if (cloudLinks.length > 0) {
               setShareLinks(prev => {
                 const map = new Map(prev.map(l => [l.id, l]));
-                cloudLinks.forEach(l => map.set(l.id, l));
+                cloudLinks.forEach(l => {
+                  const existing = map.get(l.id);
+                  map.set(l.id, existing ? { ...existing, ...l } : l);
+                });
                 return Array.from(map.values());
               });
             }
@@ -515,28 +551,40 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
             if (cloudApps.length > 0) {
               setCampaignApps(prev => {
                 const map = new Map(prev.map(a => [a.id, a]));
-                cloudApps.forEach(a => map.set(a.id, a));
+                cloudApps.forEach(a => {
+                  const existing = map.get(a.id);
+                  map.set(a.id, existing ? { ...existing, ...a } : a);
+                });
                 return Array.from(map.values());
               });
             }
             if (cloudCamps.length > 0) {
               setCampaigns(prev => {
                 const map = new Map(prev.map(c => [c.id, c]));
-                cloudCamps.forEach(c => map.set(c.id, c));
+                cloudCamps.forEach(c => {
+                  const existing = map.get(c.id);
+                  map.set(c.id, existing ? { ...existing, ...c } : c);
+                });
                 return Array.from(map.values());
               });
             }
             if (cloudTrackLinks.length > 0) {
               setTrackingLinks(prev => {
                 const map = new Map(prev.map(tl => [tl.id, tl]));
-                cloudTrackLinks.forEach(tl => map.set(tl.id, tl));
+                cloudTrackLinks.forEach(tl => {
+                  const existing = map.get(tl.id);
+                  map.set(tl.id, existing ? { ...existing, ...tl } : tl);
+                });
                 return Array.from(map.values());
               });
             }
             if (cloudClicks.length > 0) {
               setClickEvents(prev => {
                 const map = new Map(prev.map(ck => [ck.id, ck]));
-                cloudClicks.forEach(ck => map.set(ck.id, ck));
+                cloudClicks.forEach(ck => {
+                  const existing = map.get(ck.id);
+                  map.set(ck.id, existing ? { ...existing, ...ck } : ck);
+                });
                 return Array.from(map.values());
               });
             }
@@ -609,8 +657,8 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
     try {
       // 1. Fetch latest clicks from dedicated table
       const { data: dbClicks } = await supabase.from('campaign_clicks').select('*');
-      // 2. Fetch latest clicks from cloud entity notes store
-      const { data: cloudNotes } = await supabase
+      // 2. Fetch latest clicks & tracking links from cloud entity notes store
+      const { data: cloudClickNotes } = await supabase
         .from('notes')
         .select('*')
         .eq('type', 'uvl_click_event');
@@ -619,30 +667,20 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
 
       if (dbClicks && dbClicks.length > 0) {
         dbClicks.forEach(ck => {
-          allClicksMap.set(ck.id, {
-            id: ck.id,
-            trackingLinkId: ck.tracking_link_id,
-            campaignId: ck.campaign_id,
-            appId: ck.app_id,
-            attributionToken: ck.attribution_token,
-            timestamp: ck.timestamp,
-            ipHash: ck.ip_hash,
-            userAgent: ck.user_agent,
-            browser: ck.browser,
-            os: ck.os,
-            platform: ck.platform,
-            referrer: ck.referrer,
-            coarseGeo: ck.coarse_geo,
-            isSuspectedBot: ck.is_suspected_bot
-          });
+          const normalized = normalizeClickRecord(ck);
+          if (normalized.id) allClicksMap.set(normalized.id, normalized);
         });
       }
 
-      if (cloudNotes && cloudNotes.length > 0) {
-        cloudNotes.forEach(n => {
+      if (cloudClickNotes && cloudClickNotes.length > 0) {
+        cloudClickNotes.forEach(n => {
           try {
             const parsed = JSON.parse(n.content);
-            if (parsed && parsed.id) allClicksMap.set(parsed.id, parsed);
+            if (parsed && parsed.id) {
+              const normalized = normalizeClickRecord(parsed);
+              const existing = allClicksMap.get(normalized.id);
+              allClicksMap.set(normalized.id, existing ? { ...existing, ...normalized } : normalized);
+            }
           } catch {}
         });
       }
@@ -651,11 +689,56 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
         setClickEvents(Array.from(allClicksMap.values()));
       }
 
+      // Sync latest tracking links across SQL + notes store
+      const [{ data: dbTrackLinks }, { data: cloudLinkNotes }] = await Promise.all([
+        supabase.from('campaign_tracking_links').select('*'),
+        supabase.from('notes').select('*').eq('type', 'uvl_tracking_link')
+      ]);
+
+      const linksMap = new Map<string, UVLTrackingLink>();
+      if (dbTrackLinks && dbTrackLinks.length > 0) {
+        dbTrackLinks.forEach(tl => {
+          linksMap.set(tl.id, {
+            id: tl.id,
+            campaignId: tl.campaign_id,
+            appId: tl.app_id,
+            slug: tl.slug,
+            title: tl.title,
+            destinationRoute: tl.destination_route,
+            webFallbackUrl: tl.web_fallback_url,
+            deepLinkEnabled: tl.deep_link_enabled,
+            isActive: tl.is_active,
+            expiresAt: tl.expires_at,
+            qrCodeDataUrl: tl.qr_code_data_url,
+            auditHistory: tl.audit_history || [],
+            createdAt: tl.created_at
+          });
+        });
+      }
+      if (cloudLinkNotes && cloudLinkNotes.length > 0) {
+        cloudLinkNotes.forEach(n => {
+          try {
+            const parsed = JSON.parse(n.content);
+            if (parsed && parsed.id) {
+              const existing = linksMap.get(parsed.id);
+              linksMap.set(parsed.id, existing ? { ...existing, ...parsed } : parsed);
+            }
+          } catch {}
+        });
+      }
+      if (linksMap.size > 0) {
+        setTrackingLinks(Array.from(linksMap.values()));
+      }
+
       // Also sync app events
-      const { data: dbEvents } = await supabase.from('campaign_app_events').select('*');
+      const [{ data: dbEvents }, { data: cloudEventNotes }] = await Promise.all([
+        supabase.from('campaign_app_events').select('*'),
+        supabase.from('notes').select('*').eq('type', 'uvl_app_event')
+      ]);
+      const appEventsMap = new Map<string, UVLAppEvent>();
       if (dbEvents && dbEvents.length > 0) {
-        setAppEvents(
-          dbEvents.map(ae => ({
+        dbEvents.forEach(ae => {
+          appEventsMap.set(ae.id, {
             id: ae.id,
             appId: ae.app_id,
             eventName: ae.event_name,
@@ -671,8 +754,19 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
             attributionConfidence: ae.attribution_confidence,
             properties: ae.properties || {},
             sdkVersion: ae.sdk_version || '1.0.0'
-          }))
-        );
+          });
+        });
+      }
+      if (cloudEventNotes && cloudEventNotes.length > 0) {
+        cloudEventNotes.forEach(n => {
+          try {
+            const parsed = JSON.parse(n.content);
+            if (parsed && parsed.id) appEventsMap.set(parsed.id, parsed);
+          } catch {}
+        });
+      }
+      if (appEventsMap.size > 0) {
+        setAppEvents(Array.from(appEventsMap.values()));
       }
     } catch (err) {
       console.warn('Analytics refresh warning:', err);
@@ -764,7 +858,8 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
       name: string,
       description: string,
       folder: string = 'General',
-      tags: string[] = []
+      tags: string[] = [],
+      options?: { ocrText?: string; sourceMode?: 'upload' | 'scanner' }
     ): Promise<UVLDocument> => {
       // 1. Process & validate PDF
       const inspection = await inspectAndProcessPDF(file);
@@ -772,8 +867,8 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
         throw new Error(inspection.error || 'Invalid PDF file');
       }
 
-      const docId = 'doc_' + Date.now();
-      const versionId = 'ver_' + Date.now() + '_1';
+      const docId = 'doc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+      const versionId = 'ver_' + Date.now() + '_1_' + Math.random().toString(36).substring(2, 5);
       const now = new Date().toISOString();
 
       // 2. Upload storage
@@ -793,6 +888,8 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
         fileType: 'application/pdf',
         storagePath,
         thumbnailUrl: inspection.thumbnailDataUrl,
+        ocrText: options?.ocrText?.trim() ? options.ocrText.trim() : undefined,
+        sourceMode: options?.sourceMode || 'upload',
         isArchived: false,
         createdBy: currentUserId,
         createdAt: now,
@@ -810,14 +907,15 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
         fileSize: file.size,
         totalPages: inspection.totalPages,
         uploadedBy: currentUserId,
-        changelog: 'Initial version upload',
+        changelog:
+          options?.sourceMode === 'scanner' ? 'Scanned & built via DocScanner Studio' : 'Initial version upload',
         createdAt: now
       };
 
       setDocuments(prev => [newDoc, ...prev]);
       setDocumentVersions(prev => [newVersion, ...prev]);
 
-      // Sync Supabase
+      // Sync Supabase (strict SQL schema columns + full Cloud Entity Store with ocrText & sourceMode)
       try {
         await supabase.from('documents').insert([
           {
@@ -870,13 +968,63 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
       await logAudit('documents', 'document_created', 'document', newDoc.id, {
         name: newDoc.name,
         pages: newDoc.totalPages,
-        fileSize: newDoc.fileSize
+        fileSize: newDoc.fileSize,
+        sourceMode: newDoc.sourceMode
       });
 
       sound.patchStamp();
       return newDoc;
     },
-    [currentUserId, logAudit]
+    [currentUserId, logAudit, saveCloudEntity]
+  );
+
+  /**
+   * Updates editable document metadata (name, description, folder, tags, ocrText, sourceMode).
+   */
+  const updateDocument = useCallback(
+    async (
+      documentId: string,
+      updates: Partial<Pick<UVLDocument, 'name' | 'description' | 'folder' | 'tags' | 'ocrText' | 'sourceMode'>>
+    ): Promise<void> => {
+      const targetDoc = documents.find(d => d.id === documentId);
+      if (!targetDoc) return;
+      const now = new Date().toISOString();
+      const mergedDoc: UVLDocument = {
+        ...targetDoc,
+        ...updates,
+        updatedAt: now
+      };
+
+      setDocuments(prev => prev.map(d => (d.id === documentId ? mergedDoc : d)));
+
+      try {
+        const dbPayload: Record<string, any> = { updated_at: now };
+        if (updates.name !== undefined) dbPayload.name = updates.name;
+        if (updates.description !== undefined) dbPayload.description = updates.description;
+        if (updates.folder !== undefined) dbPayload.folder = updates.folder;
+        if (updates.tags !== undefined) dbPayload.tags = updates.tags;
+
+        await supabase.from('documents').update(dbPayload).eq('id', documentId);
+        await saveCloudEntity(documentId, 'uvl_document', mergedDoc, [
+          mergedDoc.folder,
+          ...(mergedDoc.tags || [])
+        ]);
+      } catch (err) {
+        console.warn('Document update Supabase error, persisted via cloud entity store:', err);
+        try {
+          await saveCloudEntity(documentId, 'uvl_document', mergedDoc, [
+            mergedDoc.folder,
+            ...(mergedDoc.tags || [])
+          ]);
+        } catch {}
+      }
+
+      await logAudit('documents', 'document_updated', 'document', documentId, {
+        fields: Object.keys(updates)
+      });
+      sound.click();
+    },
+    [documents, logAudit, saveCloudEntity]
   );
 
   /**
@@ -985,7 +1133,7 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
       sound.patchStamp();
       return newVersion;
     },
-    [documents, currentUserId, logAudit]
+    [documents, currentUserId, logAudit, saveCloudEntity]
   );
 
   /**
@@ -1005,7 +1153,7 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
       watermarkEnabled?: boolean;
       watermarkText?: string;
     }): Promise<UVLShareLink> => {
-      const linkId = 'lnk_' + Date.now();
+      const linkId = 'lnk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
       const token = generateSecureShareToken();
       const now = new Date().toISOString();
 
@@ -1040,27 +1188,30 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
       setShareLinks(prev => [newLink, ...prev]);
 
       try {
-        await supabase.from('document_share_links').insert([
-          {
-            id: newLink.id,
-            document_id: newLink.documentId,
-            token: newLink.token,
-            label: newLink.label,
-            status: newLink.status,
-            expires_at: newLink.expiresAt,
-            password_protected: newLink.passwordProtected,
-            password_hash: newLink.passwordHash,
-            require_email: newLink.requireEmail,
-            require_verified_email: newLink.requireVerifiedEmail,
-            allowlist_domains: newLink.allowlistDomains,
-            allowlist_emails: newLink.allowlistEmails,
-            allow_download: newLink.allowDownload,
-            watermark_enabled: newLink.watermarkEnabled,
-            watermark_text: newLink.watermarkText,
-            created_by: newLink.createdBy,
-            created_at: newLink.createdAt
-          }
+        const baseSqlPayload = {
+          id: newLink.id,
+          document_id: newLink.documentId,
+          token: newLink.token,
+          label: newLink.label,
+          status: newLink.status,
+          expires_at: newLink.expiresAt,
+          password_hash: newLink.passwordHash,
+          require_email: newLink.requireEmail,
+          require_verified_email: newLink.requireVerifiedEmail,
+          allowlist_domains: newLink.allowlistDomains,
+          allowlist_emails: newLink.allowlistEmails,
+          allow_download: newLink.allowDownload,
+          watermark_enabled: newLink.watermarkEnabled,
+          watermark_text: newLink.watermarkText,
+          created_by: newLink.createdBy,
+          created_at: newLink.createdAt
+        };
+        const { error: sqlErr } = await supabase.from('document_share_links').insert([
+          { ...baseSqlPayload, password_protected: newLink.passwordProtected }
         ]);
+        if (sqlErr) {
+          await supabase.from('document_share_links').insert([baseSqlPayload]);
+        }
 
         // Dual-tier persistence to Supabase Cloud Entity Store
         await saveCloudEntity(newLink.id, 'uvl_document_share_link', newLink, [newLink.token, newLink.documentId]);
@@ -1081,7 +1232,7 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
       sound.click();
       return newLink;
     },
-    [currentUserId, logAudit]
+    [currentUserId, logAudit, saveCloudEntity]
   );
 
   /**
@@ -1112,9 +1263,9 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
         if (mergedUpdates.label !== undefined) dbPayload.label = mergedUpdates.label;
         if (mergedUpdates.expiresAt !== undefined) dbPayload.expires_at = mergedUpdates.expiresAt;
         if (mergedUpdates.status !== undefined) dbPayload.status = mergedUpdates.status;
-        if (mergedUpdates.passwordProtected !== undefined)
-          dbPayload.password_protected = mergedUpdates.passwordProtected;
-        if (mergedUpdates.passwordHash !== undefined) dbPayload.password_hash = mergedUpdates.passwordHash;
+        if (mergedUpdates.passwordHash !== undefined || updates.newPassword !== undefined) {
+          dbPayload.password_hash = mergedUpdates.passwordHash || null;
+        }
         if (mergedUpdates.requireEmail !== undefined) dbPayload.require_email = mergedUpdates.requireEmail;
         if (mergedUpdates.requireVerifiedEmail !== undefined)
           dbPayload.require_verified_email = mergedUpdates.requireVerifiedEmail;
@@ -1142,7 +1293,8 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
         } catch {}
       }
 
-      await logAudit('documents', 'share_link_updated', 'document_share_link', linkId, mergedUpdates);
+      const { passwordHash: _scrubHash, ...auditSafeUpdates } = mergedUpdates;
+      await logAudit('documents', 'share_link_updated', 'document_share_link', linkId, auditSafeUpdates);
       sound.click();
     },
     [logAudit, shareLinks, saveCloudEntity]
@@ -1640,22 +1792,39 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
 
   const updateCampaignApp = useCallback(
     async (id: string, updates: Partial<UVLCampaignApp>): Promise<void> => {
-      setCampaignApps(prev => prev.map(a => (a.id === id ? { ...a, ...updates, updatedAt: new Date().toISOString() } : a)));
+      const now = new Date().toISOString();
+      setCampaignApps(prev => prev.map(a => (a.id === id ? { ...a, ...updates, updatedAt: now } : a)));
       try {
-        await supabase.from('campaign_apps').update({ ...updates, updated_at: new Date().toISOString() }).eq('id', id);
+        const dbPayload: Record<string, any> = { updated_at: now };
+        if (updates.name !== undefined) dbPayload.name = updates.name;
+        if (updates.platform !== undefined) dbPayload.platform = updates.platform;
+        if (updates.androidPackageName !== undefined) dbPayload.android_package_name = updates.androidPackageName;
+        if (updates.iosBundleId !== undefined) dbPayload.ios_bundle_id = updates.iosBundleId;
+        if (updates.playStoreUrl !== undefined) dbPayload.play_store_url = updates.playStoreUrl;
+        if (updates.appStoreUrl !== undefined) dbPayload.app_store_url = updates.appStoreUrl;
+        if (updates.webFallbackUrl !== undefined) dbPayload.web_fallback_url = updates.webFallbackUrl;
+        if (updates.approvedDeepLinkRoutes !== undefined) dbPayload.approved_deep_link_routes = updates.approvedDeepLinkRoutes;
+        if (updates.approvedDomains !== undefined) dbPayload.approved_domains = updates.approvedDomains;
+        if (updates.environment !== undefined) dbPayload.environment = updates.environment;
+        if (updates.integrationStatus !== undefined) dbPayload.integration_status = updates.integrationStatus;
+        if (updates.lastEventReceivedAt !== undefined) dbPayload.last_event_received_at = updates.lastEventReceivedAt;
+
+        await supabase.from('campaign_apps').update(dbPayload).eq('id', id);
         const app = campaignApps.find(a => a.id === id);
         if (app) {
-          await saveCloudEntity(id, 'uvl_campaign_app', { ...app, ...updates, updatedAt: new Date().toISOString() }, [app.platform, app.name]);
+          const merged = { ...app, ...updates, updatedAt: now };
+          await saveCloudEntity(id, 'uvl_campaign_app', merged, [merged.platform, merged.name]);
         }
       } catch {
         try {
           const app = campaignApps.find(a => a.id === id);
           if (app) {
-            await saveCloudEntity(id, 'uvl_campaign_app', { ...app, ...updates, updatedAt: new Date().toISOString() }, [app.platform, app.name]);
+            const merged = { ...app, ...updates, updatedAt: now };
+            await saveCloudEntity(id, 'uvl_campaign_app', merged, [merged.platform, merged.name]);
           }
         } catch {}
       }
-      await logAudit('campaigns', 'app_updated', 'campaign_app', id, updates);
+      await logAudit('campaigns', 'app_updated', 'campaign_app', id, { fields: Object.keys(updates) });
       sound.click();
     },
     [logAudit, campaignApps, saveCloudEntity]
@@ -1743,22 +1912,43 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
 
   const updateCampaign = useCallback(
     async (id: string, updates: Partial<UVLCampaign>): Promise<void> => {
-      setCampaigns(prev => prev.map(c => (c.id === id ? { ...c, ...updates, updatedAt: new Date().toISOString() } : c)));
+      const now = new Date().toISOString();
+      setCampaigns(prev => prev.map(c => (c.id === id ? { ...c, ...updates, updatedAt: now } : c)));
       try {
-        await supabase.from('campaigns').update({ ...updates, updated_at: new Date().toISOString() }).eq('id', id);
+        const dbPayload: Record<string, any> = { updated_at: now };
+        if (updates.appId !== undefined) dbPayload.app_id = updates.appId;
+        if (updates.name !== undefined) dbPayload.name = updates.name;
+        if (updates.source !== undefined) dbPayload.source = updates.source;
+        if (updates.medium !== undefined) dbPayload.medium = updates.medium;
+        if (updates.status !== undefined) dbPayload.status = updates.status;
+        if (updates.spend !== undefined) dbPayload.spend = updates.spend;
+        if (updates.currency !== undefined) dbPayload.currency = updates.currency;
+        if (updates.reportingPeriod !== undefined) dbPayload.reporting_period = updates.reportingPeriod;
+        if (updates.startDate !== undefined) dbPayload.start_date = updates.startDate;
+        if (updates.endDate !== undefined) dbPayload.end_date = updates.endDate;
+        if (updates.utmCampaign !== undefined) dbPayload.utm_campaign = updates.utmCampaign;
+        if (updates.utmContent !== undefined) dbPayload.utm_content = updates.utmContent;
+        if (updates.utmTerm !== undefined) dbPayload.utm_term = updates.utmTerm;
+        if (updates.creativeLabel !== undefined) dbPayload.creative_label = updates.creativeLabel;
+        if (updates.placementLabel !== undefined) dbPayload.placement_label = updates.placementLabel;
+        if (updates.influencerLabel !== undefined) dbPayload.influencer_label = updates.influencerLabel;
+
+        await supabase.from('campaigns').update(dbPayload).eq('id', id);
         const camp = campaigns.find(c => c.id === id);
         if (camp) {
-          await saveCloudEntity(id, 'uvl_campaign', { ...camp, ...updates, updatedAt: new Date().toISOString() }, [camp.appId, camp.name, camp.utmCampaign || '']);
+          const merged = { ...camp, ...updates, updatedAt: now };
+          await saveCloudEntity(id, 'uvl_campaign', merged, [merged.appId, merged.name, merged.utmCampaign || '']);
         }
       } catch {
         try {
           const camp = campaigns.find(c => c.id === id);
           if (camp) {
-            await saveCloudEntity(id, 'uvl_campaign', { ...camp, ...updates, updatedAt: new Date().toISOString() }, [camp.appId, camp.name, camp.utmCampaign || '']);
+            const merged = { ...camp, ...updates, updatedAt: now };
+            await saveCloudEntity(id, 'uvl_campaign', merged, [merged.appId, merged.name, merged.utmCampaign || '']);
           }
         } catch {}
       }
-      await logAudit('campaigns', 'campaign_updated', 'campaign', id, updates);
+      await logAudit('campaigns', 'campaign_updated', 'campaign', id, { fields: Object.keys(updates) });
       sound.click();
     },
     [logAudit, campaigns, saveCloudEntity]
@@ -1805,6 +1995,23 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
     [logAudit, deleteCloudEntity]
   );
 
+  const assertSafeUrlIfPresent = (raw: string | undefined, label: string, allowRelativeDeepLink: boolean = false) => {
+    if (!raw || !raw.trim()) return;
+    const trimmed = raw.trim();
+    if (hasDangerousScheme(trimmed)) {
+      throw new Error(`${label} uses an unsafe URI scheme.`);
+    }
+    const looksLikeExternalUrlOrHost =
+      /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ||
+      /^(localhost|\d{1,3}(?:\.\d{1,3}){3}|[a-z0-9.-]+\.[a-z]{2,})(:\d+)?(\/|$|\?)/i.test(trimmed);
+    if (allowRelativeDeepLink && !looksLikeExternalUrlOrHost) {
+      return;
+    }
+    if (!isSafePublicHttpUrl(trimmed)) {
+      throw new Error(`${label} must target a valid public http(s) domain (localhost/private IPs are blocked).`);
+    }
+  };
+
   /**
    * Generates a smart campaign tracking link with high-res QR code targeting https://<project_domain>/?c=<code_for_campaign>
    */
@@ -1812,38 +2019,91 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
     async (
       linkData: Omit<UVLTrackingLink, 'id' | 'slug' | 'auditHistory' | 'createdAt'> & {
         customSlug?: string;
+        password?: string;
       }
     ): Promise<UVLTrackingLink> => {
-      const linkId = 'trk_' + Date.now();
-      // Generate clean 5-character short campaign code (e.g. WPkAs) if custom slug is omitted
+      const { customSlug, password, ...restLinkData } = linkData;
+
+      assertSafeUrlIfPresent(restLinkData.destinationRoute, 'Destination URL', true);
+      if (restLinkData.webFallbackUrl?.trim()) {
+        assertSafeUrlIfPresent(restLinkData.webFallbackUrl, 'Fallback URL', false);
+      }
+      assertSafeUrlIfPresent(restLinkData.expiredRedirectUrl, 'Expired Fallback URL', false);
+      assertSafeUrlIfPresent(restLinkData.webhookUrl, 'Webhook URL', false);
+      if (restLinkData.deviceRedirects) {
+        for (const [k, v] of Object.entries(restLinkData.deviceRedirects)) {
+          assertSafeUrlIfPresent(v, `Device redirect (${k})`, false);
+        }
+      }
+      if (restLinkData.countryRedirects) {
+        for (const cr of restLinkData.countryRedirects) {
+          assertSafeUrlIfPresent(cr.url, `Country redirect (${cr.country})`, false);
+        }
+      }
+      if (restLinkData.rotatorRules?.variants) {
+        for (const v of restLinkData.rotatorRules.variants) {
+          assertSafeUrlIfPresent(v.url, `Rotator variant (${v.label || v.id})`, false);
+        }
+      }
+
+      const linkId = 'trk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
       const generateCode = (len = 5) => {
         const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
         let res = '';
         for (let i = 0; i < len; i++) res += chars.charAt(Math.floor(Math.random() * chars.length));
         return res;
       };
-      const rawSlug = linkData.customSlug?.trim() || generateCode(5);
+      let rawSlug = customSlug?.trim() || generateCode(5);
+      if (!customSlug?.trim()) {
+        const existingSlugs = new Set(trackingLinks.map(l => l.slug.toLowerCase()));
+        let guard = 0;
+        while (existingSlugs.has(rawSlug.toLowerCase()) && guard < 10) {
+          rawSlug = generateCode(5);
+          guard++;
+        }
+      }
       const slug = rawSlug.replace(/^\/+|\/+$/g, '');
       const now = new Date().toISOString();
 
       // Resolve target project / app to construct canonical tracking URL: https://<project_domain>/?c=<campaign_code>
-      const targetApp = campaignApps.find(a => a.id === linkData.appId);
-      let targetFallback = (linkData.webFallbackUrl || targetApp?.webFallbackUrl || (typeof window !== 'undefined' ? window.location.origin : 'https://uvl.ventures')).trim();
+      const targetApp = campaignApps.find(a => a.id === restLinkData.appId);
+      let targetFallback = (
+        restLinkData.webFallbackUrl ||
+        targetApp?.webFallbackUrl ||
+        (typeof window !== 'undefined' ? window.location.origin : 'https://uvl.ventures')
+      ).trim();
       if (targetFallback && !/^[a-zA-Z]+:\/\//.test(targetFallback)) {
         targetFallback = `https://${targetFallback}`;
       }
-      const projectBaseUrl = targetFallback.replace(/\/+$/, '');
+      const qrBaseRaw = restLinkData.customDomain?.trim()
+        ? normalizeHttpUrl(restLinkData.customDomain.trim())
+        : targetFallback;
+      const projectBaseUrl = qrBaseRaw.replace(/\/+$/, '');
 
-      // Generate QR Code targeting the canonical project campaign tracking URL: https://<domain>/?c=<slug>
+      // Generate styled QR Code targeting the canonical tracking URL
       const fullUrl = `${projectBaseUrl}/?c=${slug}`;
-      const qrCodeDataUrl = await generateQRCodeDataUrl(fullUrl);
+      const qrCodeDataUrl = await generateQRCodeDataUrl(fullUrl, restLinkData.qrConfig);
+
+      let passwordProtected = Boolean(restLinkData.passwordProtected);
+      let passwordHash = restLinkData.passwordHash;
+      if (password && password.trim().length > 0) {
+        passwordProtected = true;
+        passwordHash = await hashDocumentPassword(password.trim());
+      }
+
+      const sanitizedPixels = restLinkData.retargetingPixels
+        ? sanitizePixelIds(restLinkData.retargetingPixels)
+        : undefined;
 
       const newLink: UVLTrackingLink = {
-        ...linkData,
+        ...restLinkData,
         id: linkId,
         slug,
         webFallbackUrl: targetFallback,
         qrCodeDataUrl,
+        retargetingPixels: sanitizedPixels,
+        passwordProtected,
+        passwordHash,
         auditHistory: [
           {
             timestamp: now,
@@ -1857,29 +2117,40 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
       setTrackingLinks(prev => [newLink, ...prev]);
 
       try {
-        await supabase.from('campaign_tracking_links').insert([
-          {
-            id: newLink.id,
-            campaign_id: newLink.campaignId,
-            app_id: newLink.appId,
-            slug: newLink.slug,
-            title: newLink.title,
-            destination_route: newLink.destinationRoute,
-            web_fallback_url: newLink.webFallbackUrl,
-            deep_link_enabled: newLink.deepLinkEnabled,
-            is_active: newLink.isActive,
-            expires_at: newLink.expiresAt,
-            qr_code_data_url: newLink.qrCodeDataUrl,
-            audit_history: newLink.auditHistory,
-            created_at: newLink.createdAt
-          }
+        const baseSqlPayload = {
+          id: newLink.id,
+          campaign_id: newLink.campaignId,
+          app_id: newLink.appId,
+          slug: newLink.slug,
+          title: newLink.title,
+          destination_route: newLink.destinationRoute,
+          web_fallback_url: newLink.webFallbackUrl,
+          deep_link_enabled: newLink.deepLinkEnabled,
+          is_active: newLink.isActive,
+          expires_at: newLink.expiresAt,
+          audit_history: newLink.auditHistory,
+          created_at: newLink.createdAt
+        };
+        const { error: sqlErr } = await supabase.from('campaign_tracking_links').insert([
+          { ...baseSqlPayload, qr_code_data_url: newLink.qrCodeDataUrl }
         ]);
-        // Dual-tier persistence to Supabase Cloud Entity Store
-        await saveCloudEntity(newLink.id, 'uvl_tracking_link', newLink, [newLink.slug.toLowerCase(), newLink.campaignId, newLink.appId]);
+        if (sqlErr) {
+          await supabase.from('campaign_tracking_links').insert([baseSqlPayload]);
+        }
+        // Dual-tier persistence to Supabase Cloud Entity Store (full Linkly rules)
+        await saveCloudEntity(newLink.id, 'uvl_tracking_link', newLink, [
+          newLink.slug.toLowerCase(),
+          newLink.campaignId,
+          newLink.appId
+        ]);
       } catch (err) {
         console.warn('Tracking link insert error, persisted via cloud entity store:', err);
         try {
-          await saveCloudEntity(newLink.id, 'uvl_tracking_link', newLink, [newLink.slug.toLowerCase(), newLink.campaignId, newLink.appId]);
+          await saveCloudEntity(newLink.id, 'uvl_tracking_link', newLink, [
+            newLink.slug.toLowerCase(),
+            newLink.campaignId,
+            newLink.appId
+          ]);
         } catch {}
       }
 
@@ -1891,70 +2162,259 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
       sound.click();
       return newLink;
     },
-    [currentUserId, logAudit, saveCloudEntity]
+    [currentUserId, logAudit, saveCloudEntity, campaignApps, trackingLinks]
   );
 
   const updateTrackingLink = useCallback(
-    async (id: string, updates: Partial<UVLTrackingLink>): Promise<void> => {
+    async (id: string, updates: Partial<UVLTrackingLink> & { newPassword?: string }): Promise<void> => {
+      const existing = trackingLinks.find(link => link.id === id);
+      if (!existing) return;
+
+      const { newPassword, ...rawUpdates } = updates;
+
+      if (rawUpdates.destinationRoute !== undefined) {
+        assertSafeUrlIfPresent(rawUpdates.destinationRoute, 'Destination URL', true);
+      }
+      if (rawUpdates.webFallbackUrl !== undefined && rawUpdates.webFallbackUrl.trim()) {
+        assertSafeUrlIfPresent(rawUpdates.webFallbackUrl, 'Fallback URL', false);
+      }
+      if (rawUpdates.expiredRedirectUrl !== undefined) {
+        assertSafeUrlIfPresent(rawUpdates.expiredRedirectUrl, 'Expired Fallback URL', false);
+      }
+      if (rawUpdates.webhookUrl !== undefined) {
+        assertSafeUrlIfPresent(rawUpdates.webhookUrl, 'Webhook URL', false);
+      }
+      if (rawUpdates.deviceRedirects) {
+        for (const [k, v] of Object.entries(rawUpdates.deviceRedirects)) {
+          assertSafeUrlIfPresent(v, `Device redirect (${k})`, false);
+        }
+      }
+      if (rawUpdates.countryRedirects) {
+        for (const cr of rawUpdates.countryRedirects) {
+          assertSafeUrlIfPresent(cr.url, `Country redirect (${cr.country})`, false);
+        }
+      }
+      if (rawUpdates.rotatorRules?.variants) {
+        for (const v of rawUpdates.rotatorRules.variants) {
+          assertSafeUrlIfPresent(v.url, `Rotator variant (${v.label || v.id})`, false);
+        }
+      }
+
+      let passwordUpdates: Partial<UVLTrackingLink> = {};
+      if (newPassword !== undefined) {
+        if (newPassword.trim().length > 0) {
+          const hash = await hashDocumentPassword(newPassword.trim());
+          passwordUpdates = { passwordProtected: true, passwordHash: hash };
+        } else {
+          passwordUpdates = { passwordProtected: false, passwordHash: undefined };
+        }
+      }
+
+      const sanitizedUpdates: Partial<UVLTrackingLink> = {
+        ...rawUpdates,
+        ...passwordUpdates
+      };
+      if (rawUpdates.retargetingPixels !== undefined) {
+        sanitizedUpdates.retargetingPixels = sanitizePixelIds(rawUpdates.retargetingPixels);
+      }
+
       const now = new Date().toISOString();
-      setTrackingLinks(prev =>
-        prev.map(l =>
-          l.id === id
-            ? {
-                ...l,
-                ...updates,
-                auditHistory: [
-                  ...(l.auditHistory || []),
-                  { timestamp: now, modifiedBy: currentUserId, change: 'Updated settings' }
-                ]
-              }
-            : l
-        )
-      );
+      const provisional: UVLTrackingLink = {
+        ...existing,
+        ...sanitizedUpdates,
+        auditHistory: [
+          ...(existing.auditHistory || []),
+          { timestamp: now, modifiedBy: currentUserId, change: 'Updated settings' }
+        ]
+      };
+
+      if (
+        sanitizedUpdates.qrConfig !== undefined ||
+        sanitizedUpdates.customDomain !== undefined ||
+        sanitizedUpdates.webFallbackUrl !== undefined ||
+        sanitizedUpdates.slug !== undefined ||
+        sanitizedUpdates.appId !== undefined
+      ) {
+        const targetApp = campaignApps.find(a => a.id === provisional.appId);
+        const qrBaseRaw = provisional.customDomain?.trim()
+          ? normalizeHttpUrl(provisional.customDomain.trim())
+          : provisional.webFallbackUrl?.trim() ||
+            targetApp?.webFallbackUrl ||
+            (typeof window !== 'undefined' ? window.location.origin : 'https://uvl.ventures');
+        const cleanBase = qrBaseRaw.replace(/\/+$/, '');
+        provisional.qrCodeDataUrl = await generateQRCodeDataUrl(`${cleanBase}/?c=${provisional.slug}`, provisional.qrConfig);
+      }
+
+      setTrackingLinks(prev => prev.map(l => (l.id === id ? provisional : l)));
 
       try {
-        await supabase.from('campaign_tracking_links').update(updates).eq('id', id);
-        const l = trackingLinks.find(link => link.id === id);
-        if (l) {
-          const merged = { ...l, ...updates };
-          await saveCloudEntity(id, 'uvl_tracking_link', merged, [merged.slug.toLowerCase(), merged.campaignId, merged.appId]);
-        }
+        const dbPayload: Record<string, any> = { audit_history: provisional.auditHistory };
+        if (sanitizedUpdates.campaignId !== undefined) dbPayload.campaign_id = sanitizedUpdates.campaignId;
+        if (sanitizedUpdates.appId !== undefined) dbPayload.app_id = sanitizedUpdates.appId;
+        if (sanitizedUpdates.slug !== undefined) dbPayload.slug = sanitizedUpdates.slug;
+        if (sanitizedUpdates.title !== undefined) dbPayload.title = sanitizedUpdates.title;
+        if (sanitizedUpdates.destinationRoute !== undefined) dbPayload.destination_route = sanitizedUpdates.destinationRoute;
+        if (sanitizedUpdates.webFallbackUrl !== undefined) dbPayload.web_fallback_url = sanitizedUpdates.webFallbackUrl;
+        if (sanitizedUpdates.deepLinkEnabled !== undefined) dbPayload.deep_link_enabled = sanitizedUpdates.deepLinkEnabled;
+        if (sanitizedUpdates.isActive !== undefined) dbPayload.is_active = sanitizedUpdates.isActive;
+        if (sanitizedUpdates.expiresAt !== undefined) dbPayload.expires_at = sanitizedUpdates.expiresAt;
+
+        await supabase.from('campaign_tracking_links').update(dbPayload).eq('id', id);
+        await saveCloudEntity(id, 'uvl_tracking_link', provisional, [
+          provisional.slug.toLowerCase(),
+          provisional.campaignId,
+          provisional.appId
+        ]);
       } catch {
         try {
-          const l = trackingLinks.find(link => link.id === id);
-          if (l) {
-            const merged = { ...l, ...updates };
-            await saveCloudEntity(id, 'uvl_tracking_link', merged, [merged.slug.toLowerCase(), merged.campaignId, merged.appId]);
-          }
+          await saveCloudEntity(id, 'uvl_tracking_link', provisional, [
+            provisional.slug.toLowerCase(),
+            provisional.campaignId,
+            provisional.appId
+          ]);
         } catch {}
       }
 
-      await logAudit('campaigns', 'tracking_link_updated', 'campaign_tracking_link', id, updates);
+      const { passwordHash: _ph, ...auditSafe } = sanitizedUpdates;
+      await logAudit('campaigns', 'tracking_link_updated', 'campaign_tracking_link', id, auditSafe);
       sound.click();
     },
-    [currentUserId, logAudit, trackingLinks, saveCloudEntity]
+    [currentUserId, logAudit, trackingLinks, campaignApps, saveCloudEntity]
+  );
+
+  const duplicateTrackingLink = useCallback(
+    async (id: string): Promise<UVLTrackingLink | null> => {
+      const orig = trackingLinks.find(l => l.id === id);
+      if (!orig) return null;
+      return await createTrackingLink({
+        campaignId: orig.campaignId,
+        appId: orig.appId,
+        title: `${orig.title} (Copy)`,
+        destinationRoute: orig.destinationRoute,
+        webFallbackUrl: orig.webFallbackUrl,
+        deepLinkEnabled: orig.deepLinkEnabled,
+        isActive: true,
+        expiresAt: orig.expiresAt,
+        customDomain: orig.customDomain,
+        folder: orig.folder,
+        tags: orig.tags,
+        deviceRedirects: orig.deviceRedirects,
+        countryRedirects: orig.countryRedirects,
+        rotatorRules: orig.rotatorRules,
+        utmParams: orig.utmParams,
+        retargetingPixels: orig.retargetingPixels,
+        passwordProtected: orig.passwordProtected,
+        passwordHash: orig.passwordHash,
+        maxClicks: orig.maxClicks,
+        expiredRedirectUrl: orig.expiredRedirectUrl,
+        cloakingEnabled: orig.cloakingEnabled,
+        socialPreview: orig.socialPreview,
+        webhookUrl: orig.webhookUrl,
+        qrConfig: orig.qrConfig
+      });
+    },
+    [trackingLinks, createTrackingLink]
+  );
+
+  const bulkCreateTrackingLinks = useCallback(
+    async (
+      rows: BulkLinkCsvRow[],
+      appId: string,
+      campaignId: string
+    ): Promise<{ created: UVLTrackingLink[]; skipped: number }> => {
+      const created: UVLTrackingLink[] = [];
+      let skipped = 0;
+
+      for (const row of rows) {
+        if (!row.valid || !row.destinationUrl) {
+          skipped++;
+          continue;
+        }
+        try {
+          const link = await createTrackingLink({
+            appId,
+            campaignId,
+            title: row.title || 'Bulk Link',
+            destinationRoute: row.destinationUrl,
+            webFallbackUrl: row.destinationUrl,
+            customSlug: row.customSlug,
+            folder: row.folder || 'General',
+            tags: row.tags,
+            utmParams: row.utmParams,
+            deepLinkEnabled: false,
+            isActive: true
+          });
+          created.push(link);
+        } catch {
+          skipped++;
+        }
+      }
+
+      return { created, skipped };
+    },
+    [createTrackingLink]
   );
 
   /**
-   * Public click ingestion: records click, filters bots, generates attribution token, and returns redirect targets
-   */
-  /**
-   * Ingests a public click event for a tracking link, resolves external destination with DB fallback,
-   * detects redirect loops and unsafe schemes, preserves query params, and returns redirect targets.
+   * Ingests a public click event for a tracking link using full Linkly resolution precedence:
+   * Active -> Expiry/Click Cap -> Password Gate -> Geo -> OS/Device -> Rotator -> Route/Fallback + UTMs + Webhooks
    */
   const ingestClick = useCallback(
     async (
       slug: string,
-      meta: { userAgent?: string; ip?: string; referrer?: string },
+      meta: {
+        userAgent?: string;
+        ip?: string;
+        referrer?: string;
+        timezone?: string;
+        language?: string;
+        country?: string;
+        passcode?: string;
+      },
       incomingQuery?: string
     ): Promise<{
       redirectUrl: string;
       attributionToken: string;
       deepLinkUrl?: string;
-      error?: 'not_found' | 'disabled' | 'expired' | 'loop_detected' | 'invalid_scheme' | 'no_destination';
+      error?:
+        | 'not_found'
+        | 'disabled'
+        | 'expired'
+        | 'loop_detected'
+        | 'invalid_scheme'
+        | 'no_destination'
+        | 'ssrf_blocked'
+        | 'password_required';
       trackingLink?: UVLTrackingLink;
+      cloakingEnabled?: boolean;
+      socialPreview?: LinkSocialPreview;
+      retargetingPixels?: LinkRetargetingPixels;
+      rotatorVariantLabel?: string;
+      expiredReason?: 'date_expired' | 'max_clicks_reached';
+      requiresPassword?: boolean;
     }> => {
       const cleanSlug = slug.trim();
+
+      const scrubLink = (
+        l: UVLTrackingLink | undefined,
+        redactDestination: boolean = false
+      ): UVLTrackingLink | undefined => {
+        if (!l) return undefined;
+        const { passwordHash: _ph, ...safe } = l;
+        if (redactDestination) {
+          return {
+            ...safe,
+            destinationRoute: '',
+            webFallbackUrl: '',
+            countryRedirects: undefined,
+            deviceRedirects: undefined,
+            rotatorRules: undefined,
+            expiredRedirectUrl: undefined
+          };
+        }
+        return safe;
+      };
+
       // 1. Try resolving link from local memory first (case-insensitive & id matching)
       let link = trackingLinks.find(
         l => l.slug.toLowerCase() === cleanSlug.toLowerCase() || l.id === cleanSlug
@@ -2019,6 +2479,19 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
               createdAt: dbLink.created_at
             };
 
+            // Merge full Linkly metadata from cloud entity notes store when available
+            try {
+              const { data: linkNote } = await supabase
+                .from('notes')
+                .select('content')
+                .eq('id', dbLink.id)
+                .maybeSingle();
+              if (linkNote?.content) {
+                const cloudObj = JSON.parse(linkNote.content);
+                link = { ...link, ...cloudObj };
+              }
+            } catch {}
+
             const { data: dbApp } = await supabase
               .from('campaign_apps')
               .select('*')
@@ -2075,12 +2548,18 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
             .from('notes')
             .select('*')
             .eq('type', 'uvl_tracking_link')
-            .limit(50);
+            .limit(100);
 
           if (allCloudTrackNotes && allCloudTrackNotes.length > 0) {
-            const allLinks: UVLTrackingLink[] = allCloudTrackNotes.map(n => {
-              try { return JSON.parse(n.content); } catch { return null; }
-            }).filter(Boolean);
+            const allLinks: UVLTrackingLink[] = allCloudTrackNotes
+              .map(n => {
+                try {
+                  return JSON.parse(n.content);
+                } catch {
+                  return null;
+                }
+              })
+              .filter(Boolean);
             link = allLinks.find(
               l => l.slug.toLowerCase() === cleanSlug.toLowerCase() || l.id === cleanSlug
             );
@@ -2098,9 +2577,15 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
             .limit(50);
 
           if (allCampNotes && allCampNotes.length > 0) {
-            const allCamps: UVLCampaign[] = allCampNotes.map(n => {
-              try { return JSON.parse(n.content); } catch { return null; }
-            }).filter(Boolean);
+            const allCamps: UVLCampaign[] = allCampNotes
+              .map(n => {
+                try {
+                  return JSON.parse(n.content);
+                } catch {
+                  return null;
+                }
+              })
+              .filter(Boolean);
             const matchedCamp = allCamps.find(
               c =>
                 (c.utmCampaign && c.utmCampaign.toLowerCase() === cleanSlug.toLowerCase()) ||
@@ -2128,17 +2613,45 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
         } catch {}
       }
 
-      // Hydrate app from cloud if not present in memory
+      // Hydrate app from cloud / SQL if not present in memory
       if (link && !app && link.appId) {
         try {
-          const { data: appNote } = await supabase
-            .from('notes')
+          const { data: dbApp } = await supabase
+            .from('campaign_apps')
             .select('*')
             .eq('id', link.appId)
             .maybeSingle();
 
-          if (appNote) {
-            app = JSON.parse(appNote.content);
+          if (dbApp) {
+            app = {
+              id: dbApp.id,
+              workspaceId: dbApp.workspace_id,
+              name: dbApp.name,
+              platform: dbApp.platform,
+              androidPackageName: dbApp.android_package_name,
+              iosBundleId: dbApp.ios_bundle_id,
+              playStoreUrl: dbApp.play_store_url,
+              appStoreUrl: dbApp.app_store_url,
+              webFallbackUrl: dbApp.web_fallback_url,
+              approvedDeepLinkRoutes: dbApp.approved_deep_link_routes || [],
+              approvedDomains: dbApp.approved_domains || [],
+              environment: dbApp.environment,
+              publishableClientKey: dbApp.publishable_client_key,
+              serverSecretKey: dbApp.server_secret_key,
+              integrationStatus: dbApp.integration_status,
+              lastEventReceivedAt: dbApp.last_event_received_at,
+              createdAt: dbApp.created_at,
+              updatedAt: dbApp.updated_at
+            };
+          } else {
+            const { data: appNote } = await supabase
+              .from('notes')
+              .select('*')
+              .eq('id', link.appId)
+              .maybeSingle();
+            if (appNote) {
+              app = JSON.parse(appNote.content);
+            }
           }
         } catch {}
       }
@@ -2151,137 +2664,104 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
         };
       }
 
-      if (!link.isActive) {
-        return {
-          redirectUrl: '',
-          attributionToken: '',
-          error: 'disabled',
-          trackingLink: link
-        };
+      // Count prior clicks for click-cap enforcement & sequential rotation
+      const localClickCount = clickEventsRef.current.filter(
+        c => c.trackingLinkId === link!.id || (link!.slug && c.trackingLinkId?.toLowerCase() === link!.slug.toLowerCase())
+      ).length;
+      let existingClickCount = localClickCount;
+      if (
+        (typeof link.maxClicks === 'number' && link.maxClicks > 0) ||
+        (link.rotatorRules?.enabled && link.rotatorRules.mode === 'sequential')
+      ) {
+        try {
+          const [{ count: sqlCount }, { data: noteClicks }] = await Promise.all([
+            supabase
+              .from('campaign_clicks')
+              .select('id', { count: 'exact', head: true })
+              .eq('tracking_link_id', link.id),
+            supabase
+              .from('notes')
+              .select('content')
+              .eq('type', 'uvl_click_event')
+              .ilike('content', `%${link.id}%`)
+          ]);
+          const noteCount = Array.isArray(noteClicks)
+            ? noteClicks.filter(n => {
+                try {
+                  const p = JSON.parse(n.content);
+                  return (
+                    p.trackingLinkId === link!.id ||
+                    (link!.slug && p.trackingLinkId?.toLowerCase() === link!.slug.toLowerCase())
+                  );
+                } catch {
+                  return false;
+                }
+              }).length
+            : 0;
+          existingClickCount = Math.max(localClickCount, sqlCount || 0, noteCount);
+        } catch {}
       }
 
-      if (link.expiresAt && new Date(link.expiresAt).getTime() < Date.now()) {
-        return {
-          redirectUrl: '',
-          attributionToken: '',
-          error: 'expired',
-          trackingLink: link
-        };
-      }
-
-      // 3. Resolve destination without UVL homepage fallback
-      // Priority:
-      // A. Specific destination URL if it's an absolute URL (http:// or https://)
-      // B. Link webFallbackUrl
-      // C. Mobile store URL if on mobile and configured
-      // D. Project / app webFallbackUrl
-      let rawDestination = '';
-      if (link.destinationRoute && /^https?:\/\//i.test(link.destinationRoute.trim())) {
-        rawDestination = link.destinationRoute.trim();
-      } else if (link.webFallbackUrl && link.webFallbackUrl.trim().length > 0) {
-        rawDestination = link.webFallbackUrl.trim();
-      } else if (app?.playStoreUrl && /Android/i.test(meta.userAgent || '')) {
-        rawDestination = app.playStoreUrl.trim();
-      } else if (app?.appStoreUrl && /iPhone|iPad|iPod/i.test(meta.userAgent || '')) {
-        rawDestination = app.appStoreUrl.trim();
-      } else if (app?.webFallbackUrl && app.webFallbackUrl.trim().length > 0) {
-        rawDestination = app.webFallbackUrl.trim();
-      }
-
-      if (!rawDestination) {
-        return {
-          redirectUrl: '',
-          attributionToken: '',
-          error: 'no_destination',
-          trackingLink: link
-        };
-      }
-
-      // 4. Reject dangerous schemes (javascript:, data:, vbscript:, file:)
-      if (/^(javascript|data|vbscript|file):/i.test(rawDestination)) {
-        return {
-          redirectUrl: '',
-          attributionToken: '',
-          error: 'invalid_scheme',
-          trackingLink: link
-        };
-      }
-
-      // 5. Detect self-redirect loops
-      const isLoop = (
-        rawDestination.includes(`/r/${slug}`) ||
-        rawDestination.includes(`/c/${slug}`) ||
-        rawDestination.includes(`?c=${slug}`) ||
-        rawDestination.includes(`&c=${slug}`) ||
-        (typeof window !== 'undefined' && (
-          rawDestination === window.location.href ||
-          rawDestination === `${window.location.origin}/r/${slug}` ||
-          rawDestination === `${window.location.origin}/?c=${slug}`
-        ))
-      );
-      if (isLoop) {
-        return {
-          redirectUrl: '',
-          attributionToken: '',
-          error: 'loop_detected',
-          trackingLink: link
-        };
-      }
-
-      // Ensure protocol is present
-      if (!/^[a-zA-Z]+:\/\//.test(rawDestination)) {
-        rawDestination = `https://${rawDestination}`;
-      }
-
-      // 6. Preserve and merge incoming query parameters
-      let finalRedirectUrl = rawDestination;
-      try {
-        const destUrl = new URL(rawDestination);
-        if (destUrl.searchParams.get('c') === slug) {
-          destUrl.searchParams.delete('c');
+      // Verify password gate if enabled
+      let passwordVerified = true;
+      if (link.passwordProtected && link.passwordHash) {
+        if (!meta.passcode || !meta.passcode.trim()) {
+          passwordVerified = false;
+        } else {
+          passwordVerified = await verifyDocumentPassword(meta.passcode.trim(), link.passwordHash);
         }
-        if (incomingQuery) {
-          const incomingParams = new URLSearchParams(incomingQuery);
-          for (const [key, value] of incomingParams.entries()) {
-            // Do not copy internal framework routing query parameters or the campaign slug itself
-            if (!['cSlug', 'docToken', 'r', 'c'].includes(key) && !destUrl.searchParams.has(key)) {
-              destUrl.searchParams.set(key, value);
-            }
-          }
-        }
-        finalRedirectUrl = destUrl.toString();
-      } catch {
-        finalRedirectUrl = rawDestination;
+      }
+
+      const visitorTz =
+        meta.timezone ||
+        (typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined);
+      const visitorLang = meta.language || (typeof navigator !== 'undefined' ? navigator.language : undefined);
+
+      // Resolve Linkly precedence (Active -> Expiry/Cap -> Password -> Geo -> Device -> Rotator -> Fallback + UTMs + SSRF)
+      const resolution = resolveLinkDestination({
+        link,
+        app,
+        userAgent: meta.userAgent,
+        country: meta.country,
+        timezone: visitorTz,
+        language: visitorLang,
+        existingClickCount,
+        incomingQuery,
+        sequentialIndex: existingClickCount,
+        currentOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
+        currentHref: typeof window !== 'undefined' ? window.location.href : undefined,
+        passwordVerified
+      });
+
+      if (resolution.error) {
+        return {
+          redirectUrl: '',
+          attributionToken: '',
+          error: resolution.error,
+          expiredReason: resolution.expiredReason,
+          requiresPassword: resolution.requiresPassword,
+          socialPreview: link.socialPreview,
+          trackingLink: scrubLink(link, resolution.error === 'password_required')
+        };
       }
 
       const isBot = isLikelyBotOrPreview(meta.userAgent);
       const token = generateAttributionToken();
       const ipHash = hashIpAddress(meta.ip || 'anonymous_ip');
       const now = new Date().toISOString();
+      const device = detectDeviceProfile(meta.userAgent || '');
+      const geo = meta.country
+        ? {
+            country: meta.country.trim().toUpperCase(),
+            countryName: meta.country.trim().toUpperCase(),
+            coarseGeo: meta.country.trim().toUpperCase()
+          }
+        : inferCountryFromTimezoneAndLocale(visitorTz, visitorLang);
 
-      // Deterministic user-agent platform, OS, and browser detection
-      const ua = meta.userAgent || '';
-      let detectedPlatform = 'desktop';
-      let detectedOs = 'other';
-      if (/Android/i.test(ua)) {
-        detectedPlatform = 'android';
-        detectedOs = 'android';
-      } else if (/iPhone|iPad|iPod/i.test(ua)) {
-        detectedPlatform = 'ios';
-        detectedOs = 'ios';
-      } else if (/Macintosh|Mac OS/i.test(ua)) {
-        detectedOs = 'macos';
-      } else if (/Windows/i.test(ua)) {
-        detectedOs = 'windows';
-      } else if (/Linux/i.test(ua)) {
-        detectedOs = 'linux';
-      }
-
-      let detectedBrowser = 'other';
-      if (/Chrome/i.test(ua) && !/Edge|Edg|OPR/i.test(ua)) detectedBrowser = 'chrome';
-      else if (/Safari/i.test(ua) && !/Chrome/i.test(ua)) detectedBrowser = 'safari';
-      else if (/Firefox/i.test(ua)) detectedBrowser = 'firefox';
-      else if (/Edge|Edg/i.test(ua)) detectedBrowser = 'edge';
+      const safeWebhook =
+        link.webhookUrl && isSafePublicHttpUrl(link.webhookUrl) && !hasDangerousScheme(link.webhookUrl)
+          ? normalizeHttpUrl(link.webhookUrl)
+          : '';
 
       const clickRecord: UVLClickEvent = {
         id: 'clk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
@@ -2292,10 +2772,17 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
         timestamp: now,
         ipHash,
         userAgent: meta.userAgent,
-        browser: detectedBrowser,
-        os: detectedOs,
-        platform: detectedPlatform,
+        browser: device.browser,
+        os: device.os,
+        platform: device.platform,
         referrer: meta.referrer,
+        coarseGeo: geo.coarseGeo,
+        country: geo.country,
+        deviceType: device.deviceType,
+        rotatorVariantId: resolution.rotatorVariantId,
+        rotatorVariantLabel: resolution.rotatorVariantLabel,
+        redirectTargetUrl: resolution.redirectUrl,
+        triggeredWebhook: Boolean(safeWebhook),
         isSuspectedBot: isBot
       };
 
@@ -2310,6 +2797,31 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
         localStorage.setItem(key, JSON.stringify(nextList));
         window.dispatchEvent(new CustomEvent('uvl_click_event_ingested', { detail: clickRecord }));
       } catch {}
+
+      // Fire configured public webhook non-blocking on confirmed click
+      if (safeWebhook && typeof fetch === 'function') {
+        try {
+          fetch(safeWebhook, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              event: 'link_click',
+              slug: link.slug,
+              linkId: link.id,
+              campaignId: link.campaignId,
+              redirectUrl: resolution.redirectUrl,
+              country: geo.country,
+              platform: device.platform,
+              os: device.os,
+              browser: device.browser,
+              deviceType: device.deviceType,
+              rotatorVariant: resolution.rotatorVariantLabel,
+              timestamp: now
+            })
+          }).catch(() => {});
+        } catch {}
+      }
 
       // Durable Supabase ingestion with bounded failure handling
       try {
@@ -2327,20 +2839,29 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
             os: clickRecord.os,
             platform: clickRecord.platform,
             referrer: clickRecord.referrer,
+            coarse_geo: clickRecord.coarseGeo,
             is_suspected_bot: clickRecord.isSuspectedBot
           }
         ]);
-        await saveCloudEntity(clickRecord.id, 'uvl_click_event', clickRecord, [cleanSlug.toLowerCase(), clickRecord.attributionToken, clickRecord.campaignId]);
+        await saveCloudEntity(clickRecord.id, 'uvl_click_event', clickRecord, [
+          cleanSlug.toLowerCase(),
+          clickRecord.attributionToken,
+          clickRecord.campaignId
+        ]);
       } catch (err) {
         console.warn('Click ingestion error, persisted via cloud entity store:', err);
         try {
-          await saveCloudEntity(clickRecord.id, 'uvl_click_event', clickRecord, [cleanSlug.toLowerCase(), clickRecord.attributionToken, clickRecord.campaignId]);
+          await saveCloudEntity(clickRecord.id, 'uvl_click_event', clickRecord, [
+            cleanSlug.toLowerCase(),
+            clickRecord.attributionToken,
+            clickRecord.campaignId
+          ]);
         } catch {}
       }
 
-      // 7. Mobile deep link resolution
+      // 7. Mobile deep link resolution (skip if served expired fallback)
       let deepLinkUrl: string | undefined = undefined;
-      if (link.deepLinkEnabled && app) {
+      if (!resolution.isExpiredFallback && link.deepLinkEnabled && app) {
         if (link.destinationRoute && !/^https?:\/\//i.test(link.destinationRoute.trim())) {
           const route = link.destinationRoute.replace(/^\/+/, '');
           if (app.platform === 'android' && app.androidPackageName) {
@@ -2354,10 +2875,15 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
       }
 
       return {
-        redirectUrl: finalRedirectUrl,
+        redirectUrl: resolution.redirectUrl,
         attributionToken: token,
         deepLinkUrl,
-        trackingLink: link
+        trackingLink: scrubLink(link, false),
+        cloakingEnabled: Boolean(link.cloakingEnabled),
+        socialPreview: link.socialPreview,
+        retargetingPixels: link.retargetingPixels ? sanitizePixelIds(link.retargetingPixels) : undefined,
+        rotatorVariantLabel: resolution.rotatorVariantLabel,
+        expiredReason: resolution.expiredReason
       };
     },
     [trackingLinks, campaignApps, campaigns, saveCloudEntity]
@@ -2446,6 +2972,7 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
     activeDocumentId,
     setActiveDocumentId,
     uploadDocument,
+    updateDocument,
     uploadDocumentVersion,
     createShareLink,
     updateShareLink,
@@ -2472,6 +2999,8 @@ export function useDocumentsAndCampaigns(currentUserId: string, isVijayrajkumar:
     deleteCampaign,
     createTrackingLink,
     updateTrackingLink,
+    duplicateTrackingLink,
+    bulkCreateTrackingLinks,
     deleteTrackingLink,
     ingestClick,
     ingestAppEvent,

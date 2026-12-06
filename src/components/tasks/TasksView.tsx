@@ -526,7 +526,7 @@ export const TasksView: React.FC = () => {
                                   title="Delegate this task to autonomous AI agent"
                                 >
                                   <Bot size={13} className="text-black" />
-                                  <span>Assign to Unfoundy AI</span>
+                                  <span>Assign to DaaS AI</span>
                                 </button>
                               )}
                             </div>

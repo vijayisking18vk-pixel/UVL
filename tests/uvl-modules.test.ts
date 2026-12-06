@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { deflateSync } from 'node:zlib';
+import { PDFDocument } from 'pdf-lib';
+import QRCode from 'qrcode';
 import {
   isLikelyBotOrPreview,
   generateAttributionToken,
@@ -8,16 +11,44 @@ import {
 } from '../src/lib/campaignAttribution.ts';
 import {
   hashDocumentPassword,
-  verifyDocumentPassword,
-  generateSecureShareToken
+  verifyDocumentPassword
 } from '../src/lib/documentStorage.ts';
+import {
+  resolveLinkDestination,
+  buildWhatsAppUrl,
+  buildDestinationUrlWithUtms,
+  isSelfRedirectLoop,
+  isSafePublicHttpUrl,
+  sanitizePixelIds,
+  parseBulkLinksCsv,
+  computeLinkBreakdownAnalytics
+} from '../src/lib/linklyEngine.ts';
+import { generateVCardPayload } from '../src/lib/qrCodeHelper.ts';
+import {
+  orderQuadCorners,
+  solveHomography,
+  computeWarpedDimensions,
+  warpRGBAImageData,
+  detectDocumentEdgesRGBA,
+  applyScannerFilterRGBA,
+  processSignatureRGBA,
+  decodeQrFromImageData,
+  buildPdfBytesFromImages,
+  mergePdfBytes,
+  parsePageRange,
+  splitPdfBytes,
+  signExistingPdfBytes
+} from '../src/lib/docScannerEngine.ts';
 import { createUVLMCPServer, isPrivateOrLoopbackHost } from '../src/mcp/uvl-mcp-server.ts';
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import {
+  ScannerFilterPreset,
   UVLCampaign,
+  UVLCampaignApp,
   UVLClickEvent,
   UVLAppEvent,
-  UVLAttributionPolicy
+  UVLAttributionPolicy,
+  UVLTrackingLink
 } from '../src/types/index.ts';
 
 // Web Crypto polyfill for node test environment if needed
@@ -1234,8 +1265,712 @@ async function runTests() {
     console.log('✓ Playground Startup Workflow Engine & 6 Acceptance Checks fully verified');
   }
 
+  // TEST 24: Linkly Routing Precedence, Rotators, WhatsApp URL & UTM/Loop Engine
+  console.log('\n[TEST 24] Linkly Routing Precedence, Rotator Selection & UTM/Loop Engine');
+  {
+    const baseApp: UVLCampaignApp = {
+      id: 'app_linkly',
+      workspaceId: 'default',
+      name: 'UVL App',
+      platform: 'flutter',
+      playStoreUrl: 'https://play.google.com/store/apps/details?id=in.uvl',
+      appStoreUrl: 'https://apps.apple.com/app/id999999',
+      webFallbackUrl: 'https://uvl.ventures',
+      approvedDeepLinkRoutes: ['home', 'deal'],
+      approvedDomains: ['uvl.ventures'],
+      environment: 'production',
+      publishableClientKey: 'pub_test',
+      serverSecretKey: 'sec_test',
+      integrationStatus: 'connected',
+      createdAt: '2026-03-01T00:00:00Z'
+    };
+
+    const fullRuleLink: UVLTrackingLink = {
+      id: 'trk_linkly_1',
+      campaignId: 'cmp_linkly',
+      appId: 'app_linkly',
+      slug: 'WPkAs',
+      title: 'Seed Campaign Smart Link',
+      destinationRoute: 'https://primary.uvl.ventures/deck?existing=1',
+      webFallbackUrl: 'https://fallback.uvl.ventures',
+      deepLinkEnabled: true,
+      isActive: true,
+      utmParams: {
+        source: 'whatsapp',
+        medium: 'social',
+        campaign: 'seed_launch',
+        term: 'founder',
+        content: 'hero_cta'
+      },
+      countryRedirects: [
+        { country: 'IN', countryName: 'India', url: 'https://in.uvl.ventures/pricing' },
+        { country: 'US', countryName: 'United States', url: 'https://us.uvl.ventures/pricing' }
+      ],
+      deviceRedirects: {
+        ios: 'https://ios.uvl.ventures/get',
+        android: 'https://android.uvl.ventures/get',
+        windows: 'https://win.uvl.ventures/get'
+      },
+      rotatorRules: {
+        enabled: true,
+        mode: 'weighted',
+        variants: [
+          { id: 'v1', label: 'Control-A', url: 'https://a.uvl.ventures', weight: 70 },
+          { id: 'v2', label: 'Variant-B', url: 'https://b.uvl.ventures', weight: 30 }
+        ]
+      },
+      auditHistory: [],
+      createdAt: '2026-03-01T00:00:00Z'
+    };
+
+    // 1. Country match takes highest priority over Device & Rotator, and merges UTMs
+    const geoWin = resolveLinkDestination({
+      link: fullRuleLink,
+      app: baseApp,
+      country: 'IN',
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X)'
+    });
+    assert.strictEqual(geoWin.matchedCountry, 'IN');
+    assert.ok(geoWin.redirectUrl.startsWith('https://in.uvl.ventures/pricing'));
+    assert.ok(geoWin.redirectUrl.includes('utm_source=whatsapp'));
+    assert.ok(geoWin.redirectUrl.includes('utm_campaign=seed_launch'));
+
+    // 2. When country does not match, OS/Device rule wins over Rotator
+    const deviceWin = resolveLinkDestination({
+      link: fullRuleLink,
+      app: baseApp,
+      country: 'FR',
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X)'
+    });
+    assert.strictEqual(deviceWin.matchedDeviceRule, 'ios');
+    assert.ok(deviceWin.redirectUrl.startsWith('https://ios.uvl.ventures/get'));
+
+    // 3. When country & device do not match, weighted rotator distributes by randomRoll
+    const rotA = resolveLinkDestination({
+      link: fullRuleLink,
+      app: baseApp,
+      country: 'FR',
+      userAgent: 'CustomBrowser/1.0',
+      randomRoll: 0.15
+    });
+    assert.strictEqual(rotA.rotatorVariantLabel, 'Control-A');
+    assert.ok(rotA.redirectUrl.startsWith('https://a.uvl.ventures'));
+
+    const rotB = resolveLinkDestination({
+      link: fullRuleLink,
+      app: baseApp,
+      country: 'FR',
+      userAgent: 'CustomBrowser/1.0',
+      randomRoll: 0.85
+    });
+    assert.strictEqual(rotB.rotatorVariantLabel, 'Variant-B');
+    assert.ok(rotB.redirectUrl.startsWith('https://b.uvl.ventures'));
+
+    // 4. Sequential rotator alternates deterministically
+    const seqLink: UVLTrackingLink = {
+      ...fullRuleLink,
+      countryRedirects: undefined,
+      deviceRedirects: undefined,
+      rotatorRules: {
+        enabled: true,
+        mode: 'sequential',
+        variants: [
+          { id: 's1', label: 'Slot-1', url: 'https://one.uvl.ventures', weight: 50 },
+          { id: 's2', label: 'Slot-2', url: 'https://two.uvl.ventures', weight: 50 }
+        ]
+      }
+    };
+    const seq0 = resolveLinkDestination({ link: seqLink, app: baseApp, sequentialIndex: 0 });
+    const seq1 = resolveLinkDestination({ link: seqLink, app: baseApp, sequentialIndex: 1 });
+    const seq2 = resolveLinkDestination({ link: seqLink, app: baseApp, sequentialIndex: 2 });
+    assert.strictEqual(seq0.rotatorVariantLabel, 'Slot-1');
+    assert.strictEqual(seq1.rotatorVariantLabel, 'Slot-2');
+    assert.strictEqual(seq2.rotatorVariantLabel, 'Slot-1');
+
+    // 5. Explicit destinationRoute URL precedence + ?c=WPkAs stripping + safe param merge
+    const plainLink: UVLTrackingLink = {
+      ...fullRuleLink,
+      countryRedirects: undefined,
+      deviceRedirects: undefined,
+      rotatorRules: undefined
+    };
+    const plainRes = resolveLinkDestination({
+      link: plainLink,
+      app: baseApp,
+      incomingQuery: '?c=WPkAs&ref=campus_qr'
+    });
+    assert.ok(plainRes.redirectUrl.startsWith('https://primary.uvl.ventures/deck'));
+    assert.ok(plainRes.redirectUrl.includes('existing=1'));
+    assert.ok(plainRes.redirectUrl.includes('ref=campus_qr'));
+    assert.strictEqual(plainRes.redirectUrl.includes('c=WPkAs'), false, 'Internal ?c= slug must be stripped');
+
+    // 6. Utility checks: WhatsApp builder, UTM builder, Loop detection
+    assert.strictEqual(
+      buildWhatsAppUrl('+91 98765-43210', 'Hi UVL Team'),
+      'https://wa.me/919876543210?text=Hi%20UVL%20Team'
+    );
+    const utmBuilt = buildDestinationUrlWithUtms('uvl.ventures/join?c=WPkAs', { source: 'ig', medium: 'bio' }, '?r=x&k=9', 'WPkAs');
+    assert.strictEqual(utmBuilt, 'https://uvl.ventures/join?utm_source=ig&utm_medium=bio&k=9');
+    assert.strictEqual(isSelfRedirectLoop('https://app.ziggers.in/?c=WPkAs', 'WPkAs'), true);
+    assert.strictEqual(isSelfRedirectLoop('https://uvl.ventures/ok', 'WPkAs'), false);
+
+    console.log('✓ Linkly geo/device/rotator precedence, sequential rotation, WhatsApp builder, and UTM loop guards verified');
+  }
+
+  // TEST 25: Linkly Security Gates — Expiry, Max Clicks, Real Passcode Gate, SSRF & XSS
+  console.log('\n[TEST 25] Linkly Security Gates, Passcode Verification, SSRF & Pixel Sanitization');
+  {
+    const pwHash = await hashDocumentPassword('uvl_pass_2026');
+    const secLink: UVLTrackingLink = {
+      id: 'trk_sec_1',
+      campaignId: 'cmp_sec',
+      appId: 'app_sec',
+      slug: 'sec99',
+      title: 'Protected Deal Link',
+      destinationRoute: 'https://uvl.ventures/secret-deal',
+      webFallbackUrl: 'https://uvl.ventures/secret-deal',
+      deepLinkEnabled: false,
+      isActive: true,
+      passwordProtected: true,
+      passwordHash: pwHash,
+      maxClicks: 5,
+      auditHistory: [],
+      createdAt: '2026-03-01T00:00:00Z'
+    };
+
+    // 1. Disabled link rejection
+    const disabledRes = resolveLinkDestination({ link: { ...secLink, isActive: false } });
+    assert.strictEqual(disabledRes.error, 'disabled');
+    assert.strictEqual(disabledRes.redirectUrl, '');
+
+    // 2. Date expiration (without & with safe fallback vs SSRF fallback)
+    const expNoFallback = resolveLinkDestination({
+      link: { ...secLink, expiresAt: '2020-01-01T00:00:00Z' }
+    });
+    assert.strictEqual(expNoFallback.error, 'expired');
+    assert.strictEqual(expNoFallback.expiredReason, 'date_expired');
+
+    const expSafeFallback = resolveLinkDestination({
+      link: { ...secLink, expiresAt: '2020-01-01T00:00:00Z', expiredRedirectUrl: 'https://uvl.ventures/archive' }
+    });
+    assert.strictEqual(expSafeFallback.isExpiredFallback, true);
+    assert.strictEqual(expSafeFallback.expiredReason, 'date_expired');
+    assert.strictEqual(expSafeFallback.redirectUrl, 'https://uvl.ventures/archive');
+
+    const expSsrfFallback = resolveLinkDestination({
+      link: { ...secLink, expiresAt: '2020-01-01T00:00:00Z', expiredRedirectUrl: 'http://169.254.169.254/latest' }
+    });
+    assert.strictEqual(expSsrfFallback.error, 'ssrf_blocked');
+
+    // 3. Max clicks cap enforcement
+    const capHit = resolveLinkDestination({ link: secLink, existingClickCount: 5, passwordVerified: true });
+    assert.strictEqual(capHit.error, 'expired');
+    assert.strictEqual(capHit.expiredReason, 'max_clicks_reached');
+
+    // 4. Real SHA-256 Passcode gate: fails unverified, unlocks when verified
+    const lockedRes = resolveLinkDestination({ link: secLink, existingClickCount: 2, passwordVerified: false });
+    assert.strictEqual(lockedRes.error, 'password_required');
+    assert.strictEqual(lockedRes.requiresPassword, true);
+    assert.strictEqual(lockedRes.redirectUrl, '', 'Protected destination must NEVER leak before verification');
+
+    assert.strictEqual(await verifyDocumentPassword('wrong_pass', pwHash), false);
+    assert.strictEqual(await verifyDocumentPassword('uvl_pass_2026', pwHash), true);
+    const unlockedRes = resolveLinkDestination({ link: secLink, existingClickCount: 2, passwordVerified: true });
+    assert.strictEqual(unlockedRes.error, undefined);
+    assert.strictEqual(unlockedRes.redirectUrl, 'https://uvl.ventures/secret-deal');
+
+    // 5. SSRF and scheme rejection
+    assert.strictEqual(isSafePublicHttpUrl('http://127.0.0.1/admin'), false);
+    assert.strictEqual(isSafePublicHttpUrl('http://10.0.0.5/internal'), false);
+    assert.strictEqual(isSafePublicHttpUrl('http://192.168.1.10'), false);
+    assert.strictEqual(isSafePublicHttpUrl('javascript:alert(1)'), false);
+    assert.strictEqual(isSafePublicHttpUrl('https://uvl.ventures/apply'), true);
+
+    // 6. Strict Pixel ID sanitization against script injection
+    const cleanPixels = sanitizePixelIds({
+      metaPixelId: '987654321012345',
+      googleAdsId: 'AW-123456789',
+      ga4MeasurementId: '"><script>alert(1)</script>',
+      tiktokPixelId: 'C1234567890',
+      linkedinPartnerId: '543210',
+      twitterPixelId: 'bad id with spaces'
+    });
+    assert.strictEqual(cleanPixels.metaPixelId, '987654321012345');
+    assert.strictEqual(cleanPixels.googleAdsId, 'AW-123456789');
+    assert.strictEqual(cleanPixels.ga4MeasurementId, undefined);
+    assert.strictEqual(cleanPixels.tiktokPixelId, 'C1234567890');
+    assert.strictEqual(cleanPixels.linkedinPartnerId, '543210');
+    assert.strictEqual(cleanPixels.twitterPixelId, undefined);
+
+    console.log('✓ Linkly expiry, click cap, salted SHA-256 passcode gate, SSRF, and XSS pixel sanitization verified');
+  }
+
+  // TEST 26: Linkly Bulk CSV Importer & Multi-Dimensional Analytics Breakdown
+  console.log('\n[TEST 26] Bulk CSV Import Validation & Linkly Analytics Breakdown');
+  {
+    const csvSample = [
+      'title,destination,slug,folder,utm_source,utm_medium,utm_campaign',
+      'Investor Deck,https://uvl.ventures/deck,deck26,Fundraising,email,outreach,seed',
+      'Bad Localhost,http://127.0.0.1:8080/admin,bad1,Ops,,,',
+      'Bad XSS,javascript:alert(1),bad2,Ops,,,'
+    ].join('\n');
+
+    const rows = parseBulkLinksCsv(csvSample);
+    assert.strictEqual(rows.length, 3);
+    assert.strictEqual(rows[0].valid, true);
+    assert.strictEqual(rows[0].customSlug, 'deck26');
+    assert.strictEqual(rows[0].folder, 'Fundraising');
+    assert.strictEqual(rows[0].utmParams?.source, 'email');
+    assert.strictEqual(rows[1].valid, false);
+    assert.strictEqual(rows[2].valid, false);
+
+    const todayIso = new Date().toISOString();
+    const clickSample: UVLClickEvent[] = [
+      {
+        id: 'b_1',
+        trackingLinkId: 'trk_1',
+        campaignId: 'cmp_1',
+        appId: 'app_1',
+        attributionToken: 'tok_b1',
+        timestamp: todayIso,
+        ipHash: hashIpAddress('203.0.113.10'),
+        browser: 'chrome',
+        os: 'android',
+        platform: 'android',
+        deviceType: 'mobile',
+        country: 'IN',
+        referrer: 'https://l.instagram.com/',
+        rotatorVariantLabel: 'Control-A',
+        isSuspectedBot: false
+      },
+      {
+        id: 'b_2',
+        trackingLinkId: 'trk_1',
+        campaignId: 'cmp_1',
+        appId: 'app_1',
+        attributionToken: 'tok_b2',
+        timestamp: todayIso,
+        ipHash: hashIpAddress('203.0.113.10'), // repeat visitor IP
+        browser: 'chrome',
+        os: 'android',
+        platform: 'android',
+        deviceType: 'mobile',
+        country: 'IN',
+        referrer: 'https://l.instagram.com/',
+        rotatorVariantLabel: 'Control-A',
+        isSuspectedBot: false
+      },
+      {
+        id: 'b_3',
+        trackingLinkId: 'trk_1',
+        campaignId: 'cmp_1',
+        appId: 'app_1',
+        attributionToken: 'tok_b3',
+        timestamp: todayIso,
+        ipHash: hashIpAddress('198.51.100.7'),
+        browser: 'safari',
+        os: 'ios',
+        platform: 'ios',
+        deviceType: 'mobile',
+        country: 'US',
+        rotatorVariantLabel: 'Variant-B',
+        isSuspectedBot: false
+      },
+      {
+        id: 'b_4',
+        trackingLinkId: 'trk_1',
+        campaignId: 'cmp_1',
+        appId: 'app_1',
+        attributionToken: 'tok_b4',
+        timestamp: todayIso,
+        ipHash: hashIpAddress('198.51.100.99'),
+        browser: 'other',
+        os: 'linux',
+        platform: 'desktop',
+        deviceType: 'desktop',
+        country: 'US',
+        isSuspectedBot: true
+      }
+    ];
+
+    const summary = computeLinkBreakdownAnalytics(clickSample, 14);
+    assert.strictEqual(summary.totalClicks, 4);
+    assert.strictEqual(summary.humanClicks, 3);
+    assert.strictEqual(summary.botClicks, 1);
+    assert.strictEqual(summary.uniqueVisitors, 2, 'Two distinct non-bot visitor IP hashes');
+    assert.strictEqual(summary.byCountry[0].count, 2);
+    assert.strictEqual(summary.byOs.find(o => o.label === 'android')?.count, 2);
+    assert.strictEqual(summary.byReferrer.find(r => r.label === 'l.instagram.com')?.count, 2);
+    assert.strictEqual(summary.byRotatorVariant.find(v => v.label === 'Control-A')?.count, 2);
+    assert.strictEqual(summary.dailySeries.length, 14);
+    assert.strictEqual(summary.dailySeries[13].total, 4);
+    assert.strictEqual(summary.dailySeries[13].human, 3);
+
+    console.log('✓ Bulk CSV SSRF/XSS filtering and 14-day multi-dimensional Linkly analytics verified');
+  }
+
+  // TEST 27: DocScanner Geometry, Edge Detection, Homography Warp & All 9 Enhancement Filters
+  console.log('\n[TEST 27] DocScanner Quad Ordering, Homography Warp, Edge Detection & 9 Filters');
+  {
+    // 1. Quad clockwise normalization [TL, TR, BR, BL]
+    const shuffled = [
+      { x: 0.85, y: 0.9 },
+      { x: 0.1, y: 0.15 },
+      { x: 0.12, y: 0.88 },
+      { x: 0.88, y: 0.12 }
+    ];
+    const [tl, tr, br, bl] = orderQuadCorners(shuffled);
+    assert.strictEqual(tl.x, 0.1);
+    assert.strictEqual(tr.x, 0.88);
+    assert.strictEqual(br.x, 0.85);
+    assert.strictEqual(bl.x, 0.12);
+
+    // 2. Projective homography exact 4-point mapping
+    const fromPts = [
+      { x: 10, y: 12 },
+      { x: 92, y: 8 },
+      { x: 96, y: 140 },
+      { x: 6, y: 136 }
+    ];
+    const toPts = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 200 },
+      { x: 0, y: 200 }
+    ];
+    const H = solveHomography(fromPts, toPts);
+    for (let i = 0; i < 4; i++) {
+      const denom = H[6] * fromPts[i].x + H[7] * fromPts[i].y + H[8];
+      const px = (H[0] * fromPts[i].x + H[1] * fromPts[i].y + H[2]) / denom;
+      const py = (H[3] * fromPts[i].x + H[4] * fromPts[i].y + H[5]) / denom;
+      assert.ok(Math.abs(px - toPts[i].x) < 1e-4, `X corner ${i} homography mismatch`);
+      assert.ok(Math.abs(py - toPts[i].y) < 1e-4, `Y corner ${i} homography mismatch`);
+    }
+
+    const dims = computeWarpedDimensions(1000, 2000, [
+      { x: 0.1, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.9, y: 0.9 },
+      { x: 0.1, y: 0.9 }
+    ], 1200);
+    assert.strictEqual(dims.height, 1200, 'Larger warped dimension clamped cleanly to maxDimension');
+    assert.strictEqual(dims.width, 600);
+
+    // 3. Synthetic white sheet (x: 15..64, y: 18..81) inside dark table (80x100) -> edge detection + warp
+    const sw = 80;
+    const sh = 100;
+    const sheetRgba = new Uint8ClampedArray(sw * sh * 4);
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        const inside = x >= 15 && x <= 64 && y >= 18 && y <= 81;
+        const val = inside ? 245 : 20;
+        const idx = (y * sw + x) * 4;
+        sheetRgba[idx] = val;
+        sheetRgba[idx + 1] = val;
+        sheetRgba[idx + 2] = val;
+        sheetRgba[idx + 3] = 255;
+      }
+    }
+    const detected = detectDocumentEdgesRGBA(sheetRgba, sw, sh);
+    assert.ok(detected[0].x >= 0.12 && detected[0].x <= 0.25, `Detected left edge (${detected[0].x}) near 0.18`);
+    assert.ok(detected[1].x >= 0.75 && detected[1].x <= 0.88, `Detected right edge (${detected[1].x}) near 0.81`);
+    assert.ok(detected[0].y >= 0.12 && detected[0].y <= 0.25, `Detected top edge (${detected[0].y}) near 0.18`);
+    assert.ok(detected[2].y >= 0.75 && detected[2].y <= 0.88, `Detected bottom edge (${detected[2].y}) near 0.82`);
+
+    const warped = warpRGBAImageData(sheetRgba, sw, sh, detected, 40, 50);
+    assert.strictEqual(warped.length, 40 * 50 * 4);
+    const centerIdx = (25 * 40 + 20) * 4;
+    assert.ok(warped[centerIdx] >= 220, 'Warped document interior must stay bright white');
+
+    // 4. All 9 DocScanner enhancement filter presets
+    const testW = 16;
+    const testH = 16;
+    const sampleBuf = new Uint8ClampedArray(testW * testH * 4);
+    for (let i = 0; i < testW * testH; i++) {
+      const idx = i * 4;
+      const isInk = i % 7 === 0;
+      sampleBuf[idx] = isInk ? 18 : 225;
+      sampleBuf[idx + 1] = isInk ? 22 : 220;
+      sampleBuf[idx + 2] = isInk ? 35 : 210;
+      sampleBuf[idx + 3] = 255;
+    }
+
+    const presets: ScannerFilterPreset[] = [
+      'original',
+      'magic_color',
+      'color_1',
+      'bw',
+      'bw2',
+      'grayscale',
+      'high_contrast',
+      'eco',
+      'vintage'
+    ];
+    for (const preset of presets) {
+      const filtered = applyScannerFilterRGBA(sampleBuf, testW, testH, preset, { intensity: 1 });
+      assert.strictEqual(filtered.length, sampleBuf.length, `Filter ${preset} must preserve byte length`);
+      if (preset === 'bw' || preset === 'bw2') {
+        for (let p = 0; p < filtered.length; p += 4) {
+          assert.ok(filtered[p] === 0 || filtered[p] === 255, `${preset} must binarize pixels to 0 or 255`);
+        }
+      }
+      if (preset === 'grayscale' || preset === 'eco') {
+        assert.strictEqual(filtered[0], filtered[1], `${preset} R must equal G`);
+        assert.strictEqual(filtered[1], filtered[2], `${preset} G must equal B`);
+      }
+      if (preset === 'eco') {
+        assert.ok(filtered[0] >= 70, 'Eco toner-saver mode must lift deep ink blacks');
+      }
+    }
+
+    console.log('✓ DocScanner geometry, edge detection, bilinear homography warp, and all 9 filter presets verified');
+  }
+
+  // TEST 28: DocScanner Signature Transparency, vCard Payload & Real QR Code Node Decode
+  console.log('\n[TEST 28] Signature Ink Processing, vCard Payload & Real QR Code Decode Roundtrip');
+  {
+    // 1. Signature background transparency, color tint & horizontal mirror
+    const sigW = 8;
+    const sigH = 8;
+    const sigBuf = new Uint8ClampedArray(sigW * sigH * 4);
+    for (let i = 0; i < sigW * sigH; i++) {
+      const p = i * 4;
+      sigBuf[p] = 248;
+      sigBuf[p + 1] = 248;
+      sigBuf[p + 2] = 248;
+      sigBuf[p + 3] = 255;
+    }
+    // Dark ink pixel at (x=1, y=2)
+    const inkIdx = (2 * sigW + 1) * 4;
+    sigBuf[inkIdx] = 15;
+    sigBuf[inkIdx + 1] = 15;
+    sigBuf[inkIdx + 2] = 15;
+    sigBuf[inkIdx + 3] = 255;
+
+    const processedSig = processSignatureRGBA(sigBuf, sigW, sigH, {
+      threshold: 185,
+      inkColor: [37, 99, 235],
+      flipH: true
+    });
+    assert.strictEqual(processedSig[3], 0, 'Light paper background must strip to alpha=0');
+    const mirroredIdx = (2 * sigW + (sigW - 1 - 1)) * 4; // x=6, y=2
+    assert.strictEqual(processedSig[mirroredIdx], 37);
+    assert.strictEqual(processedSig[mirroredIdx + 1], 99);
+    assert.strictEqual(processedSig[mirroredIdx + 2], 235);
+    assert.ok(processedSig[mirroredIdx + 3] >= 200, 'Ink pixel must remain opaque after recoloring');
+
+    // 2. vCard 3.0 payload generation
+    const vcard = generateVCardPayload({
+      fullName: 'Vijayrajkumar UVL',
+      organization: 'Unfounded Venture Lab',
+      title: 'COO',
+      phone: '+919876543210',
+      email: 'ops@uvl.ventures',
+      website: 'https://uvl.ventures'
+    });
+    assert.ok(vcard.includes('BEGIN:VCARD'));
+    assert.ok(vcard.includes('VERSION:3.0'));
+    assert.ok(vcard.includes('FN:Vijayrajkumar UVL'));
+    assert.ok(vcard.includes('ORG:Unfounded Venture Lab'));
+    assert.ok(vcard.includes('TEL;TYPE=CELL:+919876543210'));
+    assert.ok(vcard.includes('EMAIL;TYPE=INTERNET:ops@uvl.ventures'));
+    assert.ok(vcard.includes('END:VCARD'));
+
+    // 3. Real QR code module render -> RGBA -> jsQR decode roundtrip
+    const payloadUrl = 'https://app.ziggers.in/?c=WPkAs';
+    const qr = QRCode.create(payloadUrl, { errorCorrectionLevel: 'M' });
+    const count = qr.modules.size;
+    const quiet = 4;
+    const scale = 6;
+    const imgSize = (count + quiet * 2) * scale;
+    const qrRgba = new Uint8ClampedArray(imgSize * imgSize * 4);
+    for (let py = 0; py < imgSize; py++) {
+      const mr = Math.floor(py / scale) - quiet;
+      for (let px = 0; px < imgSize; px++) {
+        const mc = Math.floor(px / scale) - quiet;
+        const isDark = mr >= 0 && mr < count && mc >= 0 && mc < count && Boolean(qr.modules.get(mr, mc));
+        const val = isDark ? 0 : 255;
+        const idx = (py * imgSize + px) * 4;
+        qrRgba[idx] = val;
+        qrRgba[idx + 1] = val;
+        qrRgba[idx + 2] = val;
+        qrRgba[idx + 3] = 255;
+      }
+    }
+
+    const decodedQr = decodeQrFromImageData(qrRgba, imgSize, imgSize);
+    assert.ok(decodedQr, 'decodeQrFromImageData must decode rendered QR matrix');
+    assert.strictEqual(decodedQr?.text, payloadUrl);
+    assert.strictEqual(decodedQr?.cornerPoints.length, 4);
+
+    console.log('✓ Signature alpha/mirror/recolor, vCard 3.0 builder, and live QR decode roundtrip verified');
+  }
+
+  // TEST 29: DocScanner Real PDF Toolkit — Create, Encrypt, Vector Sign, Merge, Parse Range & Split
+  console.log('\n[TEST 29] DocScanner PDF Create, AES/RC4 Encryption, Vector Signing, Merge & Split');
+  {
+    const makeTinyPng = (r: number, g: number, b: number, a: number = 255): Uint8Array => {
+      const crc32 = (buf: Uint8Array): number => {
+        let c = 0xffffffff;
+        for (let i = 0; i < buf.length; i++) {
+          c ^= buf[i];
+          for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+        }
+        return (c ^ 0xffffffff) >>> 0;
+      };
+      const chunk = (type: string, body: Uint8Array): Uint8Array => {
+        const out = new Uint8Array(12 + body.length);
+        const dv = new DataView(out.buffer);
+        dv.setUint32(0, body.length, false);
+        for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+        out.set(body, 8);
+        dv.setUint32(8 + body.length, crc32(out.subarray(4, 8 + body.length)), false);
+        return out;
+      };
+      const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+      const ihdr = new Uint8Array(13);
+      const idv = new DataView(ihdr.buffer);
+      idv.setUint32(0, 1, false);
+      idv.setUint32(4, 1, false);
+      ihdr[8] = 8; // bit depth
+      ihdr[9] = 6; // RGBA
+      const idat = new Uint8Array(deflateSync(new Uint8Array([0, r, g, b, a])));
+      const chunks = [sig, chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', new Uint8Array(0))];
+      const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+      const res = new Uint8Array(totalLen);
+      let off = 0;
+      for (const c of chunks) {
+        res.set(c, off);
+        off += c.length;
+      }
+      return res;
+    };
+
+    const pagePng = makeTinyPng(240, 240, 245, 255);
+    const sigPng = makeTinyPng(17, 24, 39, 255);
+
+    // 1. Multi-page unencrypted PDF via pdf-lib
+    const pdf2 = await buildPdfBytesFromImages(
+      [
+        { bytes: pagePng, mime: 'image/png', widthPx: 595, heightPx: 842 },
+        { bytes: pagePng, mime: 'image/png', widthPx: 595, heightPx: 842 }
+      ],
+      { pageSize: 'a4', title: 'UVL Seed Scan' }
+    );
+    assert.strictEqual(Buffer.from(pdf2.subarray(0, 5)).toString('ascii'), '%PDF-');
+    const doc2 = await PDFDocument.load(pdf2);
+    assert.strictEqual(doc2.getPageCount(), 2, 'Built PDF must have 2 pages');
+
+    // 2. Vector-sign page 1 of existing PDF
+    const signedPdf = await signExistingPdfBytes(pdf2, {
+      pngBytes: sigPng,
+      pageIndices: [0],
+      normX: 0.65,
+      normY: 0.78,
+      normWidth: 0.22,
+      normHeight: 0.08,
+      opacity: 0.95
+    });
+    const signedDoc = await PDFDocument.load(signedPdf);
+    assert.strictEqual(signedDoc.getPageCount(), 2);
+    assert.ok(signedPdf.byteLength > pdf2.byteLength, 'Signed PDF must embed signature image bytes');
+
+    // 3. Real password-encrypted PDF via jsPDF encryption
+    const encPdf = await buildPdfBytesFromImages(
+      [{ bytes: pagePng, mime: 'image/png', widthPx: 595, heightPx: 842 }],
+      { pageSize: 'a4', title: 'Protected Deck', userPassword: 'uvl_pdf_secret' }
+    );
+    const encText = Buffer.from(encPdf).toString('latin1');
+    assert.ok(encText.includes('/Encrypt'), 'Encrypted PDF must declare /Encrypt security dictionary');
+    await assert.rejects(() => PDFDocument.load(encPdf), 'Unauthenticated PDFDocument.load must reject encrypted PDF');
+    const encDocIgnored = await PDFDocument.load(encPdf, { ignoreEncryption: true });
+    assert.strictEqual(encDocIgnored.getPageCount(), 1);
+
+    // 4. Merge & Split PDF + parsePageRange
+    const pdf1 = await buildPdfBytesFromImages(
+      [{ bytes: pagePng, mime: 'image/png', widthPx: 595, heightPx: 842 }],
+      { pageSize: 'letter' }
+    );
+    const mergedPdf = await mergePdfBytes([pdf1, pdf2]);
+    const mergedLoaded = await PDFDocument.load(mergedPdf);
+    assert.strictEqual(mergedLoaded.getPageCount(), 3, 'Merged 1-page + 2-page PDF must equal 3 pages');
+
+    assert.deepStrictEqual(parsePageRange('1, 3-4, 2', 5), [1, 3, 4, 2]);
+    assert.deepStrictEqual(parsePageRange('0, 2-8', 4), [2, 3, 4]);
+
+    const extractedPdf = await splitPdfBytes(mergedPdf, [1, 3]);
+    const extractedLoaded = await PDFDocument.load(extractedPdf);
+    assert.strictEqual(extractedLoaded.getPageCount(), 2, 'Split PDF extracting pages 1,3 must have 2 pages');
+
+    console.log('✓ Real PDF creation, password encryption (/Encrypt), vector signing, merge, and split verified');
+  }
+
+  // TEST 30: MCP Server v2.0.0 — 26 Tools, Linkly Rule Schemas & Offline Diagnostic Execution
+  console.log('\n[TEST 30] MCP Server v2.0.0 — 26 Tools, Schemas & Live Diagnostic Calls');
+  {
+    const server = createUVLMCPServer();
+    // @ts-ignore
+    const listHandler = server._requestHandlers.get(ListToolsRequestSchema.shape.method.value);
+    // @ts-ignore
+    const callHandler = server._requestHandlers.get(CallToolRequestSchema.shape.method.value);
+    assert.ok(listHandler, 'ListTools handler must be registered');
+    assert.ok(callHandler, 'CallTool handler must be registered');
+
+    const listed = await listHandler({ method: 'tools/list', params: {} });
+    assert.strictEqual(listed.tools.length, 26, 'MCP Server v2.0.0 must expose all 26 tools');
+
+    const byName = new Map<string, any>(listed.tools.map((t: any) => [t.name, t]));
+    assert.ok(byName.has('create_project'), 'create_project must be registered');
+    assert.ok(byName.has('update_link_rules'), 'update_link_rules must be registered');
+
+    const ruleProps = Object.keys(byName.get('update_link_rules').inputSchema.properties || {});
+    for (const key of ['countryRedirects', 'deviceRedirects', 'rotatorRules', 'retargetingPixels', 'newPassword', 'maxClicks', 'expiresAt', 'expiredRedirectUrl', 'cloakingEnabled', 'socialPreview', 'qrConfig']) {
+      assert.ok(ruleProps.includes(key), `update_link_rules schema must define "${key}"`);
+    }
+
+    const clickProps = Object.keys(byName.get('ingest_click').inputSchema.properties || {});
+    for (const key of ['slug', 'country', 'timezone', 'language', 'passcode', 'query']) {
+      assert.ok(clickProps.includes(key), `ingest_click schema must define "${key}"`);
+    }
+
+    // Live offline CallTool executions against diagnose_tracking_link & unknown tool handling
+    const ssrfResp = await callHandler({
+      method: 'tools/call',
+      params: { name: 'diagnose_tracking_link', arguments: { customUrl: 'http://127.0.0.1/internal' } }
+    });
+    const ssrfData = JSON.parse(ssrfResp.content[0].text);
+    assert.strictEqual(ssrfData.status, 'error');
+    assert.strictEqual(ssrfData.isPrivateOrLoopbackBlocked, true);
+
+    const xssResp = await callHandler({
+      method: 'tools/call',
+      params: { name: 'diagnose_tracking_link', arguments: { customUrl: 'javascript:alert(1)' } }
+    });
+    const xssData = JSON.parse(xssResp.content[0].text);
+    assert.strictEqual(xssData.status, 'error');
+    assert.strictEqual(xssData.isSafeScheme, false);
+
+    const healthyResp = await callHandler({
+      method: 'tools/call',
+      params: { name: 'diagnose_tracking_link', arguments: { customUrl: 'https://uvl.ventures/launch' } }
+    });
+    const healthyData = JSON.parse(healthyResp.content[0].text);
+    assert.strictEqual(healthyData.status, 'healthy');
+    assert.strictEqual(healthyData.isSafeScheme, true);
+    assert.strictEqual(healthyData.isPrivateOrLoopbackBlocked, false);
+    assert.strictEqual(healthyData.isLoopDetected, false);
+
+    const unknownResp = await callHandler({
+      method: 'tools/call',
+      params: { name: 'nonexistent_uvl_tool', arguments: {} }
+    });
+    assert.strictEqual(unknownResp.isError, true);
+
+    console.log('✓ MCP Server v2.0.0 26-tool registry, Linkly schemas, and live diagnostic executions verified');
+  }
+
   console.log('\n========================================================');
-  console.log('ALL 23 AUTOMATED TESTS PASSED SUCCESSFULLY! (0 FAILURES)');
+  console.log('ALL 30 AUTOMATED TESTS PASSED SUCCESSFULLY! (0 FAILURES)');
   console.log('========================================================\n');
 }
 

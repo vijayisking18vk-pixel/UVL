@@ -9,8 +9,10 @@ import {
   UVLDocumentSession, UVLDocumentPageEvent, DocumentAnalyticsSummary,
   UVLCampaignApp, UVLCampaign, UVLTrackingLink, UVLClickEvent,
   UVLAppEvent, UVLAttributionPolicy, CampaignMetricsRow, UVLAuditLog,
+  LinkRetargetingPixels, LinkSocialPreview,
   StartupStage, WorkflowStatus, PlaygroundStartup, PlaygroundWorkflow, PlaygroundWorkflowTask, PlaygroundEdge
 } from '../types';
+import type { BulkLinkCsvRow } from '../lib/linklyEngine';
 import { useDocumentsAndCampaigns } from './documentsCampaignsModule';
 import { usePlaygroundModule } from './playgroundModule';
 import {
@@ -23,7 +25,26 @@ import {
 import { sound } from '../utils/sound';
 import confetti from 'canvas-confetti';
 import { supabase } from '../lib/supabase';
+import {
+  isTableAvailable,
+  upsertUserRecord,
+  loadClientsFromDb,
+  saveClientToDb,
+  deleteClientFromDb,
+  deleteClientDocFromDb,
+  loadExpensesFromDb,
+  saveExpenseToDb,
+  deleteExpenseFromDb,
+  loadAgentDataFromDb,
+  saveAgentTaskToDb,
+  saveAgentLogToDb,
+  saveAgentReportToDb,
+  saveAgentChatMessageToDb,
+  loadRevenueTargetFromDb,
+  saveWorkspaceConfigToDb
+} from '../lib/supabaseDb';
 import { generateGeminiContent } from '../lib/gemini';
+import { ensureCleanDaasWorkspaceEpoch } from '../lib/workspaceReset';
 
 interface WorkspaceContextType {
   // Live Supabase Database Connection
@@ -193,7 +214,18 @@ interface WorkspaceContextType {
   documentPageEvents: UVLDocumentPageEvent[];
   activeDocumentId: string | null;
   setActiveDocumentId: (id: string | null) => void;
-  uploadDocument: (file: File, name: string, description: string, folder?: string, tags?: string[]) => Promise<UVLDocument>;
+  uploadDocument: (
+    file: File,
+    name: string,
+    description: string,
+    folder?: string,
+    tags?: string[],
+    options?: { ocrText?: string; sourceMode?: 'upload' | 'scanner' }
+  ) => Promise<UVLDocument>;
+  updateDocument: (
+    documentId: string,
+    updates: Partial<Pick<UVLDocument, 'name' | 'description' | 'folder' | 'tags' | 'ocrText' | 'sourceMode'>>
+  ) => Promise<void>;
   uploadDocumentVersion: (documentId: string, file: File, changelog?: string) => Promise<UVLDocumentVersion>;
   createShareLink: (linkData: {
     documentId: string;
@@ -241,19 +273,52 @@ interface WorkspaceContextType {
   createCampaign: (campaignData: Omit<UVLCampaign, 'id' | 'createdAt' | 'updatedAt'>) => Promise<UVLCampaign>;
   updateCampaign: (id: string, updates: Partial<UVLCampaign>) => Promise<void>;
   deleteCampaign: (id: string) => Promise<void>;
-  createTrackingLink: (linkData: Omit<UVLTrackingLink, 'id' | 'slug' | 'auditHistory' | 'createdAt'> & { customSlug?: string }) => Promise<UVLTrackingLink>;
-  updateTrackingLink: (id: string, updates: Partial<UVLTrackingLink>) => Promise<void>;
+  createTrackingLink: (
+    linkData: Omit<UVLTrackingLink, 'id' | 'slug' | 'auditHistory' | 'createdAt'> & {
+      customSlug?: string;
+      password?: string;
+    }
+  ) => Promise<UVLTrackingLink>;
+  updateTrackingLink: (id: string, updates: Partial<UVLTrackingLink> & { newPassword?: string }) => Promise<void>;
+  duplicateTrackingLink: (id: string) => Promise<UVLTrackingLink | null>;
+  bulkCreateTrackingLinks: (
+    rows: BulkLinkCsvRow[],
+    appId: string,
+    campaignId: string
+  ) => Promise<{ created: UVLTrackingLink[]; skipped: number }>;
   deleteTrackingLink: (id: string) => Promise<void>;
   ingestClick: (
     slug: string,
-    meta: { userAgent?: string; ip?: string; referrer?: string },
+    meta: {
+      userAgent?: string;
+      ip?: string;
+      referrer?: string;
+      timezone?: string;
+      language?: string;
+      country?: string;
+      passcode?: string;
+    },
     incomingQuery?: string
   ) => Promise<{
     redirectUrl: string;
     attributionToken: string;
     deepLinkUrl?: string;
-    error?: 'not_found' | 'disabled' | 'expired' | 'loop_detected' | 'invalid_scheme' | 'no_destination';
+    error?:
+      | 'not_found'
+      | 'disabled'
+      | 'expired'
+      | 'loop_detected'
+      | 'invalid_scheme'
+      | 'no_destination'
+      | 'ssrf_blocked'
+      | 'password_required';
     trackingLink?: UVLTrackingLink;
+    cloakingEnabled?: boolean;
+    socialPreview?: LinkSocialPreview;
+    retargetingPixels?: LinkRetargetingPixels;
+    rotatorVariantLabel?: string;
+    expiredReason?: 'date_expired' | 'max_clicks_reached';
+    requiresPassword?: boolean;
   }>;
   ingestAppEvent: (eventData: Omit<UVLAppEvent, 'id' | 'ingestedAt' | 'attributionConfidence' | 'attributionSource'>) => Promise<UVLAppEvent>;
   getCampaignMetrics: (reportingMode: 'cohort' | 'event_time', dateRange?: { start: string; end: string }) => CampaignMetricsRow[];
@@ -305,26 +370,10 @@ interface WorkspaceContextType {
 
 export const DEFAULT_OPERATOR_PINS: Record<string, string> = {
   'u-1': '1001',
-  'u-2': '1002',
-  'u-3': '1003',
-  'u-4': '1004',
-  'u-5': '1005',
   'vijayrajkumar': '1001',
   'vijay': '1001',
-  'coo': '1001',
-  'vijay-01': '1001',
-  'saai': '1002',
-  'cmo': '1002',
-  'saai-02': '1002',
-  'harish': '1003',
-  'cpo': '1003',
-  'harish-03': '1003',
-  'subanesh': '1004',
-  'ceo': '1004',
-  'suba-04': '1004',
-  'vinayak': '1005',
-  'cfo': '1005',
-  'vina-05': '1005'
+  'client': '1001',
+  'coo': '1001'
 };
 
 export const resolveUserPin = (user?: Partial<User> | null): string => {
@@ -349,13 +398,15 @@ const PERSISTENT_AUTH_KEY = 'UVL_PERSISTENT_AUTH_STATUS';
 const WorkspaceContext = createContext<WorkspaceContextType | undefined>(undefined);
 
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  ensureCleanDaasWorkspaceEpoch();
+
   // Load saved state or start with clean tables
   const loadInitial = () => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        // Ensure all 5 real team members are always preserved and sanitized with verified PINs
+        // Enforce single authorized client (Vijayrajkumar) with verified PIN
         parsed.users = initialUsers.map(u => ({ ...u, pin: resolveUserPin(u) }));
         return parsed;
       }
@@ -695,39 +746,29 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               subtasks: t.subtasks || [],
               dependencies: t.dependencies || (t.blocked_by ? [t.blocked_by] : []),
               tags: cleanTags,
+              originChatId: t.origin_chat_id || undefined,
               createdAt: t.created_at ? t.created_at.split('T')[0] : new Date().toISOString().split('T')[0]
             };
           }));
         }
 
-        const { data: dbMeetings, error: mErr } = await supabase.from('meetings').select('*');
-        if (!mErr && dbMeetings && isMounted) {
-          setMeetings(dbMeetings.map(m => ({
-            id: m.id,
-            title: m.title,
-            date: m.date,
-            time: m.time,
-            duration: m.duration,
-            attendeeIds: m.attendees || [],
-            agenda: m.agenda ? m.agenda.split(' • ') : [],
-            notes: m.notes || '',
-            actionItems: m.action_items || []
-          })));
-        }
-
         const { data: dbNotes, error: nErr } = await supabase.from('notes').select('*');
         if (!nErr && dbNotes && isMounted) {
-          setNotes(dbNotes.map(n => ({
-            id: n.id,
-            title: n.title,
-            content: n.content || '',
-            type: n.type as any,
-            updatedAt: n.updated_at ? n.updated_at.replace('T', ' ').slice(0, 16) : 'Just now',
-            authorId: n.author_id || currentUserId,
-            tags: n.tags || [],
-            pinned: n.is_pinned || false,
-            projectId: n.project_id
-          })));
+          setNotes(
+            dbNotes
+              .filter((n: any) => !String(n.type || '').startsWith('uvl_'))
+              .map(n => ({
+                id: n.id,
+                title: n.title,
+                content: n.content || '',
+                type: n.type as any,
+                updatedAt: n.updated_at ? n.updated_at.replace('T', ' ').slice(0, 16) : 'Just now',
+                authorId: n.author_id || currentUserId,
+                tags: n.tags || [],
+                pinned: n.is_pinned || false,
+                projectId: n.project_id
+              }))
+          );
         }
 
         const { data: dbCheckins, error: cErr } = await supabase.from('checkins').select('*').order('created_at', { ascending: false });
@@ -782,6 +823,24 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           }));
         }
 
+        const { data: dbChannels, error: chErr } = await supabase.from('chat_channels').select('*');
+        const pinnedMessageIdSet = new Set<string>();
+        if (!chErr && dbChannels && isMounted && dbChannels.length > 0) {
+          dbChannels.forEach((c: any) => {
+            if (Array.isArray(c.pinned_message_ids)) {
+              c.pinned_message_ids.forEach((id: string) => pinnedMessageIdSet.add(id));
+            }
+          });
+          setChannels(dbChannels.map((c: any) => ({
+            id: c.id,
+            name: c.name,
+            description: c.description || '',
+            isPrivate: c.is_private !== undefined ? Boolean(c.is_private) : c.type === 'private',
+            isDm: c.is_dm !== undefined ? Boolean(c.is_dm) : c.type === 'dm',
+            memberIds: c.member_ids || c.members || []
+          })));
+        }
+
         const { data: dbMessages, error: msgErr } = await supabase.from('chat_messages').select('*').order('created_at', { ascending: true });
         if (!msgErr && dbMessages && isMounted) {
           setMessages(dbMessages.map(m => {
@@ -817,11 +876,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               attachmentSize,
               audioDuration,
               timestamp: m.created_at ? new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now',
-              pinned: false,
+              pinned: pinnedMessageIdSet.has(m.id),
               parentId: m.parent_id,
               replyCount: m.reply_count || 0,
               reactions: m.reactions || [],
-              mentions: m.mentions || []
+              mentions: m.mentions || [],
+              convertedToTaskId: m.converted_task_id || undefined
             };
           }));
         }
@@ -842,58 +902,78 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setCalendarEvents(dbEvents.map(e => ({
             id: e.id,
             title: e.title,
-            description: e.description || '',
+            description: e.notes || e.description || '',
             date: e.date,
             startTime: e.start_time || '09:00',
             endTime: e.end_time || '10:00',
             category: e.category || 'team',
             projectId: e.project_id,
             memberId: e.user_id,
+            attendeeIds: e.attendee_ids || (e.user_id ? [e.user_id] : undefined),
+            location: e.location || undefined,
             sourceTaskId: e.task_id
           })));
         }
 
         const { data: dbFiles, error: fErr } = await supabase.from('files').select('*');
         if (!fErr && dbFiles && isMounted) {
-          setFiles(dbFiles.map(f => ({
-            id: f.id,
-            name: f.name,
-            size: f.size || '1.0 MB',
-            type: f.type || 'document',
-            projectId: f.project_id || 'p-1',
-            folder: f.folder || 'Specs',
-            uploadedBy: f.uploaded_by || currentUserId,
-            uploadedAt: f.uploaded_at ? f.uploaded_at.split('T')[0] : 'Today',
-            version: typeof f.version === 'number' ? f.version : 1,
-            versions: f.version_history || [],
-            downloadUrl: f.file_url || undefined
-          })));
+          setFiles(dbFiles.map(f => {
+            const parsedVer = typeof f.version === 'number'
+              ? f.version
+              : parseInt(String(f.version || '1').replace(/[^\d]/g, ''), 10) || 1;
+            const uploadedRaw = f.created_at || f.uploaded_at;
+            return {
+              id: f.id,
+              name: f.name,
+              size: f.size || '1.0 MB',
+              type: f.type || 'document',
+              projectId: f.project_id || 'p-1',
+              folder: f.folder || 'Client Briefs',
+              uploadedBy: f.uploaded_by || currentUserId,
+              uploadedAt: uploadedRaw ? String(uploadedRaw).split('T')[0] : 'Today',
+              version: parsedVer,
+              versions: f.version_history || [],
+              downloadUrl: f.file_url || undefined
+            };
+          }));
         }
 
-        const { data: dbChannels, error: chErr } = await supabase.from('chat_channels').select('*');
-        if (!chErr && dbChannels && isMounted && dbChannels.length > 0) {
-          setChannels(dbChannels.map(c => ({
-            id: c.id,
-            name: c.name,
-            description: c.description || '',
-            isPrivate: c.is_private || false,
-            isDm: c.is_dm || false,
-            memberIds: c.member_ids || []
-          })));
+        // Sync Workspace Config & Revenue Target
+        const [{ data: dbConfig }, revTarget] = await Promise.all([
+          supabase.from('workspace_config').select('*').eq('id', 'default').maybeSingle(),
+          loadRevenueTargetFromDb()
+        ]);
+        if ((dbConfig || revTarget) && isMounted) {
+          setWorkspaceConfig(prev => ({
+            ...prev,
+            workspaceName: dbConfig?.name || prev.workspaceName,
+            inviteCode: dbConfig?.invite_code || prev.inviteCode,
+            soundEnabled: dbConfig?.sound_enabled ?? prev.soundEnabled,
+            dashboardWidgets: Array.isArray(dbConfig?.widget_order) && dbConfig.widget_order.length > 0
+              ? dbConfig.widget_order
+              : prev.dashboardWidgets,
+            revenueTarget: revTarget?.revenueTarget ?? prev.revenueTarget,
+            revenueTargetLabel: revTarget?.revenueTargetLabel ?? prev.revenueTargetLabel,
+            revenueTargetDetails: revTarget?.revenueTargetDetails ?? prev.revenueTargetDetails
+          }));
         }
 
-        // Sync Dynamic Workspace Records (Expenses, Investors, Hackathons, AI Reports)
-        const { data: dbRecords, error: recErr } = await supabase.from('workspace_records').select('*');
-        if (!recErr && dbRecords && isMounted) {
-          const dbExpenses = dbRecords.filter(r => r.kind === 'expense').map(r => r.data as Expense);
-          const dbInvestors = dbRecords.filter(r => r.kind === 'investor').map(r => r.data as Investor);
-          const dbHackathons = dbRecords.filter(r => r.kind === 'hackathon').map(r => r.data as HackathonEvent);
-          const dbReports = dbRecords.filter(r => r.kind === 'agent_report').map(r => r.data as AgentReport);
+        // Sync Clients, Expenses, and DaaS AI (Normalized tables + legacy fallback)
+        const [dbClients, dbExpenses, dbAgent] = await Promise.all([
+          loadClientsFromDb(),
+          loadExpensesFromDb(),
+          loadAgentDataFromDb()
+        ]);
 
-          setExpenses(dbExpenses);
-          setInvestors(dbInvestors);
-          setHackathons(dbHackathons);
-          setAgentReports(dbReports);
+        if (isMounted) {
+          if (dbClients) setInvestors(dbClients);
+          if (dbExpenses) setExpenses(dbExpenses);
+          if (dbAgent.agentTasks && dbAgent.agentTasks.length > 0) setAgentTasks(dbAgent.agentTasks);
+          if (dbAgent.agentLogs && dbAgent.agentLogs.length > 0) setAgentLogs(dbAgent.agentLogs);
+          if (dbAgent.agentReports) setAgentReports(dbAgent.agentReports);
+          if (dbAgent.agentChatMessages && dbAgent.agentChatMessages.length > 0) {
+            setAgentChatMessages(dbAgent.agentChatMessages);
+          }
         }
       } catch (err) {
         console.warn('Supabase sync warning:', err);
@@ -905,7 +985,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const channel = supabase
       .channel('uvl-live-data')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, () => syncSupabase())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'meetings' }, () => syncSupabase())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, () => syncSupabase())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages' }, () => syncSupabase())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'checkins' }, () => syncSupabase())
@@ -914,8 +993,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       .on('postgres_changes', { event: '*', schema: 'public', table: 'files' }, () => syncSupabase())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_channels' }, () => syncSupabase())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'users' }, () => syncSupabase())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'workspace_records' }, () => syncSupabase())
-      .subscribe();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'workspace_config' }, () => syncSupabase())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'workspace_records' }, () => syncSupabase());
+
+    (async () => {
+      const normalizedTables = ['clients', 'client_interactions', 'client_documents', 'expenses', 'agent_tasks', 'agent_logs', 'agent_reports', 'agent_chat_messages'];
+      for (const tbl of normalizedTables) {
+        if (await isTableAvailable(tbl)) {
+          channel.on('postgres_changes', { event: '*', schema: 'public', table: tbl }, () => syncSupabase());
+        }
+      }
+      if (isMounted) channel.subscribe();
+    })();
 
     const handleVisibilityOrFocus = () => {
       if (!document.hidden) {
@@ -1025,7 +1114,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     setUsers(prev => [...prev, newMember]);
 
-    const { error } = await supabase.from('users').insert({
+    await upsertUserRecord({
       id: newMember.id,
       name: newMember.name,
       handle: newMember.handle || `@${newMember.name.toLowerCase().replace(/\s+/g, '')}`,
@@ -1041,17 +1130,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       last_active: newMember.lastActive
     });
 
-    if (error) {
-      console.error('Supabase addMember error:', error);
-      throw error;
-    }
-
     return newMember;
   };
 
   const updateUser = (updated: User) => {
     setUsers(prev => prev.map(u => u.id === updated.id ? updated : u));
-    supabase.from('users').upsert({
+    upsertUserRecord({
       id: updated.id,
       name: updated.name,
       handle: updated.handle,
@@ -1065,8 +1149,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       status: updated.status,
       status_message: updated.statusMessage,
       last_active: updated.lastActive
-    }).then(({ error }) => {
-      if (error) console.warn('Supabase updateUser error:', error);
     });
   };
 
@@ -1117,6 +1199,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
     setTasks(prev => [newTask, ...prev]);
 
+    const validProjectId = projects.some(p => p.id === newTask.projectId) ? newTask.projectId : (projects[0]?.id || null);
+
     // Persist to Supabase
     supabase.from('tasks').insert({
       id: newTask.id,
@@ -1126,11 +1210,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       status: newTask.status,
       priority: newTask.priority,
       due_date: newTask.dueDate,
-      project_id: newTask.projectId,
+      project_id: validProjectId,
       subtasks: newTask.subtasks,
       blocked_by: (newTask as any).blockedBy || newTask.dependencies?.[0] || null,
       tags: dbTags,
-      dependencies: newTask.dependencies || []
+      dependencies: newTask.dependencies || [],
+      origin_chat_id: (newTask as any).originChatId || null
     }).then(({ error }) => {
       if (error) console.warn('Supabase addTask error:', error);
     });
@@ -1145,7 +1230,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         startTime: '17:00',
         endTime: '18:00',
         category: 'task_deadline',
-        projectId: newTask.projectId,
+        projectId: validProjectId || undefined,
         memberId: primaryAssigneeId,
         attendeeIds: assigneeIds,
         sourceTaskId: newTask.id
@@ -1158,7 +1243,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         start_time: deadlineEvent.startTime,
         end_time: deadlineEvent.endTime,
         category: deadlineEvent.category,
-        project_id: deadlineEvent.projectId,
+        project_id: validProjectId,
         user_id: deadlineEvent.memberId,
         task_id: deadlineEvent.sourceTaskId
       }).then(({ error }) => {
@@ -1185,6 +1270,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     setTasks(prev => prev.map(t => t.id === updated.id ? normalizedTask : t));
 
+    const validProjectId = projects.some(p => p.id === normalizedTask.projectId) ? normalizedTask.projectId : (projects[0]?.id || null);
+
     supabase.from('tasks').update({
       title: normalizedTask.title,
       description: normalizedTask.description,
@@ -1192,7 +1279,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       status: normalizedTask.status,
       priority: normalizedTask.priority,
       due_date: normalizedTask.dueDate,
-      project_id: normalizedTask.projectId,
+      project_id: validProjectId,
       subtasks: normalizedTask.subtasks,
       blocked_by: (normalizedTask as any).blockedBy || normalizedTask.dependencies?.[0] || null,
       tags: dbTags,
@@ -1201,7 +1288,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (error) console.warn('Supabase updateTask error:', error);
     });
 
-    // Update synced calendar event if dueDate changed
+    // Update synced calendar event in state and Supabase if title/dueDate/project changed
     setCalendarEvents(prev => prev.map(ev => {
       if (ev.sourceTaskId === updated.id) {
         return {
@@ -1215,6 +1302,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
       return ev;
     }));
+    supabase.from('calendar_events').update({
+      title: `Deadline: ${normalizedTask.title}`,
+      date: normalizedTask.dueDate,
+      user_id: primaryAssigneeId,
+      project_id: validProjectId,
+      notes: normalizedTask.description
+    }).eq('task_id', updated.id).then(({ error }) => {
+      if (error) console.warn('Supabase updateTask calendar link error:', error);
+    });
   };
 
   const updateTaskStatus = (taskId: string, status: TaskStatus) => {
@@ -1284,6 +1380,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
     setCalendarEvents(prev => [...prev, newEvent]);
 
+    const validProjectId = projects.some(p => p.id === newEvent.projectId) ? newEvent.projectId : (projects[0]?.id || null);
+
     supabase.from('calendar_events').insert({
       id: newEvent.id,
       title: newEvent.title,
@@ -1291,7 +1389,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       start_time: newEvent.startTime,
       end_time: newEvent.endTime,
       category: newEvent.category,
-      project_id: newEvent.projectId,
+      project_id: validProjectId,
       user_id: newEvent.memberId,
       location: newEvent.location,
       notes: newEvent.description
@@ -1316,31 +1414,17 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
     setMeetings(prev => [newMeeting, ...prev]);
 
-    supabase.from('meetings').insert({
-      id: newMeeting.id,
-      title: newMeeting.title,
-      date: newMeeting.date,
-      time: newMeeting.time,
-      duration: newMeeting.duration,
-      attendees: newMeeting.attendeeIds,
-      agenda: newMeeting.agenda.join(' • '),
-      notes: newMeeting.notes,
-      action_items: newMeeting.actionItems
-    }).then(({ error }) => {
-      if (error) console.warn('Supabase addMeeting error:', error);
-    });
-
-    // Auto-attach to calendar
+    // Auto-attach to calendar (Meetings UI removed; calendar_events tracks scheduled calls)
     const meetingEvent: CalendarEvent = {
       id: `ce-meet-${newMeeting.id}`,
-      title: `Meeting: ${newMeeting.title}`,
+      title: `Call: ${newMeeting.title}`,
       description: `Agenda: ${newMeeting.agenda.join(' • ')}`,
       date: newMeeting.date,
       startTime: newMeeting.time.includes('AM') || newMeeting.time.includes('PM') ? '10:00' : newMeeting.time,
       endTime: '11:00',
       category: 'meeting',
       attendeeIds: newMeeting.attendeeIds,
-      location: 'Lab Room 01 / Secure Jitsi',
+      location: 'DaaS Studio / Call Link',
       sourceMeetingId: newMeeting.id
     };
     setCalendarEvents(prev => [...prev, meetingEvent]);
@@ -1352,10 +1436,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       end_time: meetingEvent.endTime,
       category: 'meeting',
       location: meetingEvent.location,
-      notes: meetingEvent.description,
-      meeting_id: newMeeting.id
+      notes: meetingEvent.description
     }).then(({ error }) => {
-      if (error) console.warn('Supabase addCalendarEvent for meeting error:', error);
+      if (error) console.warn('Supabase addCalendarEvent for call error:', error);
     });
 
     return newMeeting;
@@ -1364,19 +1447,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const updateMeeting = (updated: Meeting) => {
     sound.click();
     setMeetings(prev => prev.map(m => m.id === updated.id ? updated : m));
-
-    supabase.from('meetings').update({
-      title: updated.title,
-      date: updated.date,
-      time: updated.time,
-      duration: updated.duration,
-      attendees: updated.attendeeIds,
-      agenda: updated.agenda.join(' • '),
-      notes: updated.notes,
-      action_items: updated.actionItems
-    }).eq('id', updated.id).then(({ error }) => {
-      if (error) console.warn('Supabase updateMeeting error:', error);
-    });
   };
 
   const convertActionItemToTask = (meetingId: string, actionItemId: string) => {
@@ -1388,7 +1458,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     sound.taskComplete();
     const spawnedTask = addTask({
       title: actionItem.text,
-      description: `Action item originated from meeting "${meeting.title}" on ${meeting.date}.`,
+      description: `Action item originated from call "${meeting.title}" on ${meeting.date}.`,
       status: 'todo',
       priority: 'high',
       assigneeId: actionItem.assignedTo || currentUserId,
@@ -1396,8 +1466,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       dueDate: actionItem.dueDate || new Date(Date.now() + 86400000 * 3).toISOString().split('T')[0],
       subtasks: [],
       dependencies: [],
-      tags: ['action-item', 'meeting'],
-      originMeetingId: meetingId
+      tags: ['action-item']
     });
 
     const updatedActionItems = meeting.actionItems.map(ai =>
@@ -1405,12 +1474,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     );
 
     setMeetings(prev => prev.map(m => m.id === meetingId ? { ...m, actionItems: updatedActionItems } : m));
-
-    supabase.from('meetings').update({
-      action_items: updatedActionItems
-    }).eq('id', meetingId).then(({ error }) => {
-      if (error) console.warn('Supabase convertActionItem error:', error);
-    });
   };
 
   const addNote = (n: Omit<Note, 'id' | 'updatedAt'>): Note => {
@@ -1511,12 +1574,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
     setFiles(prev => [newFile, ...prev]);
 
+    const validProjectId = projects.some(p => p.id === newFile.projectId) ? newFile.projectId : (projects[0]?.id || null);
+
     const { error } = await supabase.from('files').insert({
       id: newFile.id,
       name: newFile.name,
       size: newFile.size,
       type: newFile.type,
-      project_id: newFile.projectId,
+      project_id: validProjectId,
       folder: newFile.folder,
       uploaded_by: currentUserId,
       version: 'v1.0',
@@ -1592,8 +1657,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       id: newChannel.id,
       name: newChannel.name,
       description: newChannel.description,
-      is_private: newChannel.isPrivate || false,
-      is_dm: newChannel.isDm || false
+      type: newChannel.isDm ? 'dm' : newChannel.isPrivate ? 'private' : 'public',
+      members: newChannel.memberIds || [],
+      pinned_message_ids: []
     }).then(({ error }) => {
       if (error) console.warn('Supabase addChannel error:', error);
     });
@@ -1634,7 +1700,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setMessages(prev => [...prev, newMessage]);
 
     if (parentId) {
-      setMessages(prev => prev.map(m => m.id === parentId ? { ...m, replyCount: m.replyCount + 1 } : m));
+      const parentMsg = messages.find(m => m.id === parentId);
+      const nextCount = (parentMsg?.replyCount || 0) + 1;
+      setMessages(prev => prev.map(m => m.id === parentId ? { ...m, replyCount: nextCount } : m));
+      supabase.from('chat_messages').update({ reply_count: nextCount }).eq('id', parentId).then(({ error }) => {
+        if (error) console.warn('Supabase increment reply_count error:', error);
+      });
     }
 
     const dbPayloadText = attachment ? `__UVL_ATTACHMENT__:${JSON.stringify({
@@ -1652,6 +1723,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       user_id: currentUserId,
       text: dbPayloadText,
       parent_id: parentId || null,
+      mentions: detectedMentions,
       reactions: [],
       reply_count: 0
     }).then(({ error }) => {
@@ -1661,7 +1733,25 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const togglePinMessage = (messageId: string) => {
     sound.click();
-    setMessages(prev => prev.map(m => m.id === messageId ? { ...m, pinned: !m.pinned } : m));
+    const targetMsg = messages.find(m => m.id === messageId);
+    const nextPinned = !targetMsg?.pinned;
+    setMessages(prev => prev.map(m => m.id === messageId ? { ...m, pinned: nextPinned } : m));
+
+    if (targetMsg) {
+      const channelPinnedIds = Array.from(
+        new Set(
+          messages
+            .filter(m => m.channelId === targetMsg.channelId && (m.id === messageId ? nextPinned : m.pinned))
+            .map(m => m.id)
+        )
+      );
+      supabase.from('chat_channels')
+        .update({ pinned_message_ids: channelPinnedIds })
+        .eq('id', targetMsg.channelId)
+        .then(({ error }) => {
+          if (error) console.warn('Supabase togglePinMessage error:', error);
+        });
+    }
   };
 
   const addReaction = (messageId: string, emoji: string) => {
@@ -1716,6 +1806,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
 
     setMessages(prev => prev.map(m => m.id === messageId ? { ...m, convertedToTaskId: newTask.id } : m));
+    supabase.from('chat_messages')
+      .update({ converted_task_id: newTask.id })
+      .eq('id', messageId)
+      .then(({ error }) => {
+        if (error) console.warn('Supabase convertMessageToTask link error:', error);
+      });
   };
 
   const submitCheckin = (data: Omit<Checkin, 'id' | 'userId' | 'timestamp'>) => {
@@ -2002,7 +2098,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateWorkspaceConfig = (config: Partial<WorkspaceConfig>) => {
     sound.click();
-    setWorkspaceConfig(prev => ({ ...prev, ...config }));
+    setWorkspaceConfig(prev => {
+      const next = { ...prev, ...config };
+      saveWorkspaceConfigToDb(next, currentUserId);
+      return next;
+    });
   };
 
   const toggleSound = () => {
@@ -2042,7 +2142,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `uvl-command-center-backup-${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `daas-media-hq-backup-${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -2090,15 +2190,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     setExpenses(prev => [newExpense, ...prev]);
 
-    // Persist to Supabase workspace_records
-    supabase.from('workspace_records').upsert({
-      id: newExpense.id,
-      kind: 'expense',
-      data: newExpense,
-      updated_at: new Date().toISOString()
-    }).then(({ error }) => {
-      if (error) console.warn('Supabase addExpense error:', error);
-    });
+    // Persist to Supabase (`expenses` table + legacy fallback)
+    saveExpenseToDb(newExpense);
 
     // If receipt or invoice URL is provided, index it automatically into Central File Repo (FilesView)
     if (newExpense.receiptUrl) {
@@ -2124,40 +2217,24 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateExpenseStatus = (expenseId: string, status: ExpenseStatus, comment?: string) => {
     sound.click();
-    let updatedRecord: Expense | null = null;
-    setExpenses(prev => prev.map(exp => {
-      if (exp.id === expenseId) {
-        updatedRecord = {
-          ...exp,
-          status,
-          approverComment: comment || exp.approverComment,
-          approvedBy: status === 'approved' || status === 'reimbursed' ? currentUser.id : exp.approvedBy,
-          approvedAt: status === 'approved' || status === 'reimbursed' ? new Date().toISOString().replace('T', ' ').slice(0, 16) : exp.approvedAt
-        };
-        return updatedRecord;
-      }
-      return exp;
-    }));
-
-    if (updatedRecord) {
-      supabase.from('workspace_records').upsert({
-        id: (updatedRecord as Expense).id,
-        kind: 'expense',
-        data: updatedRecord,
-        updated_at: new Date().toISOString()
-      }).then(({ error }) => {
-        if (error) console.warn('Supabase updateExpenseStatus error:', error);
-      });
-    }
+    const targetExp = expenses.find(e => e.id === expenseId);
+    if (!targetExp) return;
+    const updatedRecord: Expense = {
+      ...targetExp,
+      status,
+      approverComment: comment || targetExp.approverComment,
+      approvedBy: status === 'approved' || status === 'reimbursed' ? currentUser.id : targetExp.approvedBy,
+      approvedAt: status === 'approved' || status === 'reimbursed' ? new Date().toISOString().replace('T', ' ').slice(0, 16) : targetExp.approvedAt
+    };
+    setExpenses(prev => prev.map(exp => exp.id === expenseId ? updatedRecord : exp));
+    saveExpenseToDb(updatedRecord);
   };
 
   const deleteExpense = (expenseId: string) => {
     sound.alert();
     const expToDelete = expenses.find(e => e.id === expenseId);
     setExpenses(prev => prev.filter(e => e.id !== expenseId));
-    supabase.from('workspace_records').delete().eq('id', expenseId).then(({ error }) => {
-      if (error) console.warn('Supabase deleteExpense error:', error);
-    });
+    deleteExpenseFromDb(expenseId);
 
     if (expToDelete?.receiptUrl && expToDelete.receiptUrl.includes('/storage/v1/object/public/files/')) {
       const storagePath = expToDelete.receiptUrl.split('/storage/v1/object/public/files/')[1];
@@ -2182,7 +2259,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           id: `int-${Date.now()}`,
           date: new Date().toISOString().split('T')[0],
           type: 'Email',
-          summary: `Investor lead created by ${currentUser.name}. Stage: ${data.stage}. Target: ₹${data.dealSize.toLocaleString('en-IN')}`,
+          summary: `Client profile created by ${currentUser.name}. Stage: ${data.stage}. Retainer: ₹${data.dealSize.toLocaleString('en-IN')}`,
           authorId: currentUser.id,
           timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16)
         }
@@ -2192,32 +2269,25 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
     setInvestors(prev => [newInv, ...prev]);
 
-    // Persist to Supabase workspace_records
-    supabase.from('workspace_records').upsert({
-      id: newInv.id,
-      kind: 'investor',
-      data: newInv,
-      updated_at: new Date().toISOString()
-    }).then(({ error }) => {
-      if (error) console.warn('Supabase addInvestor error:', error);
-    });
+    // Persist to Supabase (`clients` table + legacy fallback)
+    saveClientToDb(newInv);
 
     // If follow up date set, create a linked task
     if (data.nextFollowUpDate) {
       addTask({
-        title: `[Investor Follow-Up] ${newInv.name} (${newInv.firm})`,
-        description: `Follow up on deal pipeline. Stage: ${newInv.stage}, Deal size: ₹${newInv.dealSize.toLocaleString('en-IN')}. Notes: ${newInv.notes}`,
+        title: `[Client Follow-Up] ${newInv.name} (${newInv.firm})`,
+        description: `Follow up on client pipeline. Stage: ${newInv.stage}, Retainer: ₹${newInv.dealSize.toLocaleString('en-IN')}. Notes: ${newInv.notes}`,
         status: 'todo',
         priority: 'high',
         assigneeId: newInv.relationshipOwnerId,
         projectId: projects[0]?.id || 'p-1',
         dueDate: data.nextFollowUpDate,
         subtasks: [
-          { id: `st-${Date.now()}-1`, title: 'Prepare updated metrics/pitch', completed: false },
-          { id: `st-${Date.now()}-2`, title: 'Send follow-up email/invite', completed: false }
+          { id: `st-${Date.now()}-1`, title: 'Prepare updated deliverables / proposal', completed: false },
+          { id: `st-${Date.now()}-2`, title: 'Send client follow-up message', completed: false }
         ],
         dependencies: [],
-        tags: ['investor', 'fundraising', newInv.roundType.toLowerCase()]
+        tags: ['client', 'pipeline', newInv.roundType.toLowerCase()]
       });
     }
 
@@ -2228,48 +2298,35 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     sound.click();
     setInvestors(prev => prev.map(inv => inv.id === data.id ? data : inv));
 
-    supabase.from('workspace_records').upsert({
-      id: data.id,
-      kind: 'investor',
-      data,
-      updated_at: new Date().toISOString()
-    }).then(({ error }) => {
-      if (error) console.warn('Supabase updateInvestor error:', error);
-    });
+    saveClientToDb(data);
+  };
+
+  const updateClientRecord = (investorId: string, updater: (inv: Investor) => Investor): Investor | null => {
+    const existing = investors.find(i => i.id === investorId);
+    if (!existing) return null;
+    const updatedRecord = updater(existing);
+    setInvestors(prev => prev.map(inv => inv.id === investorId ? updatedRecord : inv));
+    saveClientToDb(updatedRecord);
+    return updatedRecord;
   };
 
   const updateInvestorStage = (investorId: string, stage: InvestorStage) => {
     sound.click();
-    let updatedRecord: Investor | null = null;
-    setInvestors(prev => prev.map(inv => {
-      if (inv.id === investorId) {
-        updatedRecord = { ...inv, stage };
-        updatedRecord.interactions = [
-          {
-            id: `int-${Date.now()}`,
-            date: new Date().toISOString().split('T')[0],
-            type: 'Due Diligence',
-            summary: `Pipeline stage advanced from ${inv.stage} to ${stage} by ${currentUser.name}.`,
-            authorId: currentUser.id,
-            timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16)
-          },
-          ...inv.interactions
-        ];
-        return updatedRecord;
-      }
-      return inv;
+    updateClientRecord(investorId, (inv) => ({
+      ...inv,
+      stage,
+      interactions: [
+        {
+          id: `int-${Date.now()}`,
+          date: new Date().toISOString().split('T')[0],
+          type: 'Due Diligence',
+          summary: `Pipeline stage advanced from ${inv.stage} to ${stage} by ${currentUser.name}.`,
+          authorId: currentUser.id,
+          timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16)
+        },
+        ...(inv.interactions || [])
+      ]
     }));
-
-    if (updatedRecord) {
-      supabase.from('workspace_records').upsert({
-        id: (updatedRecord as Investor).id,
-        kind: 'investor',
-        data: updatedRecord,
-        updated_at: new Date().toISOString()
-      }).then(({ error }) => {
-        if (error) console.warn('Supabase updateInvestorStage error:', error);
-      });
-    }
 
     if (stage === 'term_sheet' || stage === 'committed' || stage === 'closed') {
       confetti({ particleCount: 50, spread: 60, origin: { y: 0.7 } });
@@ -2278,34 +2335,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const addInvestorInteraction = (investorId: string, interaction: Omit<InvestorInteraction, 'id' | 'timestamp'>) => {
     sound.click();
-    let updatedRecord: Investor | null = null;
-    setInvestors(prev => prev.map(inv => {
-      if (inv.id === investorId) {
-        const newInt: InvestorInteraction = {
-          ...interaction,
-          id: `int-${Date.now()}`,
-          timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16)
-        };
-        updatedRecord = {
-          ...inv,
-          lastInteractionDate: interaction.date,
-          interactions: [newInt, ...inv.interactions]
-        };
-        return updatedRecord;
-      }
-      return inv;
+    const newInt: InvestorInteraction = {
+      ...interaction,
+      id: `int-${Date.now()}`,
+      timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16)
+    };
+    updateClientRecord(investorId, (inv) => ({
+      ...inv,
+      lastInteractionDate: interaction.date,
+      interactions: [newInt, ...(inv.interactions || [])]
     }));
-
-    if (updatedRecord) {
-      supabase.from('workspace_records').upsert({
-        id: (updatedRecord as Investor).id,
-        kind: 'investor',
-        data: updatedRecord,
-        updated_at: new Date().toISOString()
-      }).then(({ error }) => {
-        if (error) console.warn('Supabase addInvestorInteraction error:', error);
-      });
-    }
   };
 
   const addInvestorDocument = async (investorId: string, doc: { name: string; url: string; type: string }): Promise<void> => {
@@ -2320,38 +2359,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       uploadedBy: currentUser.id
     };
 
-    let updatedRecord: Investor | null = null;
-    setInvestors(prev => prev.map(inv => {
-      if (inv.id === investorId) {
-        updatedRecord = {
-          ...inv,
-          documents: [newDoc, ...inv.documents]
-        };
-        return updatedRecord;
-      }
-      return inv;
+    const updated = updateClientRecord(investorId, (inv) => ({
+      ...inv,
+      documents: [newDoc, ...(inv.documents || [])]
     }));
 
-    if (updatedRecord) {
-      supabase.from('workspace_records').upsert({
-        id: (updatedRecord as Investor).id,
-        kind: 'investor',
-        data: updatedRecord,
-        updated_at: new Date().toISOString()
-      }).then(({ error }) => {
-        if (error) console.warn('Supabase addInvestorDocument error:', error);
-      });
-    }
-
-    // Mirror to Central File Enclave
-    const targetInv = investors.find(i => i.id === investorId);
+    // Mirror to Central File Vault
+    const targetInv = updated || investors.find(i => i.id === investorId);
     await uploadFile({
-      name: `${targetInv?.firm || 'Investor'}_${doc.name}`,
+      name: `${targetInv?.firm || 'Client'}_${doc.name}`,
       size: '2.4 MB',
       type: doc.type,
       projectId: projects[0]?.id || 'p-1',
-      folder: 'Pitch & Investors',
-      notes: `Investor documentation for ${targetInv?.name || 'Investor'} (${targetInv?.firm || 'VC'})`,
+      folder: 'Client Dossiers',
+      notes: `Client documentation for ${targetInv?.name || 'Client'} (${targetInv?.firm || 'Brand'})`,
       fileUrl: doc.url
     });
   };
@@ -2364,65 +2385,42 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const updated = { ...targetInv, nextFollowUpDate: date };
     setInvestors(prev => prev.map(inv => inv.id === investorId ? updated : inv));
 
-    supabase.from('workspace_records').upsert({
-      id: updated.id,
-      kind: 'investor',
-      data: updated,
-      updated_at: new Date().toISOString()
-    }).then(({ error }) => {
-      if (error) console.warn('Supabase scheduleInvestorFollowUp error:', error);
-    });
+    saveClientToDb(updated);
 
     addTask({
-      title: `[Investor Follow-Up] ${targetInv.name} (${targetInv.firm})`,
-      description: note || `Scheduled deal follow-up. Deal: ₹${targetInv.dealSize.toLocaleString('en-IN')} (${targetInv.roundType}). Valuation: ₹${(targetInv.valuation || 0).toLocaleString('en-IN')}`,
+      title: `[Client Follow-Up] ${targetInv.name} (${targetInv.firm})`,
+      description: note || `Scheduled client follow-up. Retainer: ₹${targetInv.dealSize.toLocaleString('en-IN')} (${targetInv.roundType}). Budget: ₹${(targetInv.valuation || 0).toLocaleString('en-IN')}`,
       status: 'todo',
       priority: 'high',
       assigneeId: targetInv.relationshipOwnerId,
       projectId: projects[0]?.id || 'p-1',
       dueDate: date,
       subtasks: [
-        { id: `st-${Date.now()}-1`, title: 'Review last interaction notes', completed: false },
-        { id: `st-${Date.now()}-2`, title: 'Execute email/call outreach', completed: false }
+        { id: `st-${Date.now()}-1`, title: 'Review last client brief & notes', completed: false },
+        { id: `st-${Date.now()}-2`, title: 'Send update / follow-up', completed: false }
       ],
       dependencies: [],
-      tags: ['investor', 'follow-up', targetInv.stage]
+      tags: ['client', 'follow-up', targetInv.stage]
     });
   };
 
   const deleteInvestor = (investorId: string) => {
     sound.click();
     setInvestors(prev => prev.filter(inv => inv.id !== investorId));
-    supabase.from('workspace_records').delete().eq('id', investorId).then(({ error }) => {
-      if (error) console.warn('Supabase deleteInvestor error:', error);
-    });
+    deleteClientFromDb(investorId);
   };
 
   const deleteInvestorDocument = (investorId: string, docId: string) => {
     sound.click();
-    let updatedRecord: Investor | null = null;
-    let docToDelete: import('../types').InvestorDocument | undefined;
-    setInvestors(prev => prev.map(inv => {
-      if (inv.id === investorId) {
-        docToDelete = (inv.documents || []).find(d => d.id === docId);
-        updatedRecord = {
-          ...inv,
-          documents: (inv.documents || []).filter(d => d.id !== docId)
-        };
-        return updatedRecord;
-      }
-      return inv;
-    }));
+    const existing = investors.find(i => i.id === investorId);
+    const docToDelete = existing?.documents?.find(d => d.id === docId);
 
-    if (updatedRecord) {
-      supabase.from('workspace_records').upsert({
-        id: (updatedRecord as Investor).id,
-        kind: 'investor',
-        data: updatedRecord,
-        updated_at: new Date().toISOString()
-      }).then(({ error }) => {
-        if (error) console.warn('Supabase deleteInvestorDocument error:', error);
-      });
+    if (existing) {
+      deleteClientDocFromDb(docId);
+      updateClientRecord(investorId, (inv) => ({
+        ...inv,
+        documents: (inv.documents || []).filter(d => d.id !== docId)
+      }));
     }
 
     if (docToDelete?.url && docToDelete.url.includes('/storage/v1/object/public/files/')) {
@@ -2437,25 +2435,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateInvestorRemarks = (investorId: string, remarks: string) => {
     sound.click();
-    let updatedRecord: Investor | null = null;
-    setInvestors(prev => prev.map(inv => {
-      if (inv.id === investorId) {
-        updatedRecord = { ...inv, notes: remarks, remarks };
-        return updatedRecord;
-      }
-      return inv;
+    updateClientRecord(investorId, (inv) => ({
+      ...inv,
+      notes: remarks,
+      remarks
     }));
-
-    if (updatedRecord) {
-      supabase.from('workspace_records').upsert({
-        id: (updatedRecord as Investor).id,
-        kind: 'investor',
-        data: updatedRecord,
-        updated_at: new Date().toISOString()
-      }).then(({ error }) => {
-        if (error) console.warn('Supabase updateInvestorRemarks error:', error);
-      });
-    }
   };
 
   // ==========================================
@@ -2470,23 +2454,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       createdAt: new Date().toISOString().split('T')[0],
       updatedAt: new Date().toISOString().split('T')[0]
     };
-
     setHackathons(prev => [newEvent, ...prev]);
-
-    // Persist to Supabase workspace_records
-    supabase.from('workspace_records').upsert({
-      id: newEvent.id,
-      kind: 'hackathon',
-      data: newEvent,
-      updated_at: new Date().toISOString()
-    }).then(({ error }) => {
-      if (error) console.warn('Supabase addHackathon error:', error);
-    });
-
-    if (newEvent.status === 'Winner' || newEvent.status === 'Finalist') {
-      confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
-    }
-
     return newEvent;
   };
 
@@ -2497,54 +2465,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       updatedAt: new Date().toISOString().split('T')[0]
     };
     setHackathons(prev => prev.map(h => h.id === data.id ? updated : h));
-
-    supabase.from('workspace_records').upsert({
-      id: updated.id,
-      kind: 'hackathon',
-      data: updated,
-      updated_at: new Date().toISOString()
-    }).then(({ error }) => {
-      if (error) console.warn('Supabase updateHackathon error:', error);
-    });
-
-    if (data.status === 'Winner') {
-      confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
-    }
   };
 
   const deleteHackathon = (id: string) => {
     sound.click();
     setHackathons(prev => prev.filter(h => h.id !== id));
-    supabase.from('workspace_records').delete().eq('id', id).then(({ error }) => {
-      if (error) console.warn('Supabase deleteHackathon error:', error);
-    });
   };
 
   const updateHackathonRemarks = (id: string, remarks: string) => {
     sound.click();
-    let updatedRecord: HackathonEvent | null = null;
-    setHackathons(prev => prev.map(h => {
-      if (h.id === id) {
-        updatedRecord = {
-          ...h,
-          remarks,
-          updatedAt: new Date().toISOString().split('T')[0]
-        };
-        return updatedRecord;
-      }
-      return h;
-    }));
-
-    if (updatedRecord) {
-      supabase.from('workspace_records').upsert({
-        id: (updatedRecord as HackathonEvent).id,
-        kind: 'hackathon',
-        data: updatedRecord,
-        updated_at: new Date().toISOString()
-      }).then(({ error }) => {
-        if (error) console.warn('Supabase updateHackathonRemarks error:', error);
-      });
-    }
+    setHackathons(prev => prev.map(h => h.id === id ? { ...h, remarks, updatedAt: new Date().toISOString().split('T')[0] } : h));
   };
 
   const addHackathonAttachment = async (eventId: string, attachment: { name: string; url: string; type: string }): Promise<void> => {
@@ -2558,67 +2488,30 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       uploadedBy: currentUser.id
     };
 
-    let updatedRecord: HackathonEvent | null = null;
     setHackathons(prev => prev.map(h => {
       if (h.id === eventId) {
-        updatedRecord = {
+        return {
           ...h,
           attachments: [newAttachment, ...(h.attachments || [])],
           updatedAt: new Date().toISOString().split('T')[0]
         };
-        return updatedRecord;
       }
       return h;
     }));
-
-    if (updatedRecord) {
-      supabase.from('workspace_records').upsert({
-        id: (updatedRecord as HackathonEvent).id,
-        kind: 'hackathon',
-        data: updatedRecord,
-        updated_at: new Date().toISOString()
-      }).then(({ error }) => {
-        if (error) console.warn('Supabase addHackathonAttachment error:', error);
-      });
-    }
   };
 
   const deleteHackathonAttachment = (eventId: string, attachmentId: string) => {
     sound.click();
-    let updatedRecord: HackathonEvent | null = null;
-    let attToDelete: import('../types').HackathonAttachment | undefined;
     setHackathons(prev => prev.map(h => {
       if (h.id === eventId) {
-        attToDelete = (h.attachments || []).find(a => a.id === attachmentId);
-        updatedRecord = {
+        return {
           ...h,
           attachments: (h.attachments || []).filter(a => a.id !== attachmentId),
           updatedAt: new Date().toISOString().split('T')[0]
         };
-        return updatedRecord;
       }
       return h;
     }));
-
-    if (updatedRecord) {
-      supabase.from('workspace_records').upsert({
-        id: (updatedRecord as HackathonEvent).id,
-        kind: 'hackathon',
-        data: updatedRecord,
-        updated_at: new Date().toISOString()
-      }).then(({ error }) => {
-        if (error) console.warn('Supabase deleteHackathonAttachment error:', error);
-      });
-    }
-
-    if (attToDelete?.url && attToDelete.url.includes('/storage/v1/object/public/files/')) {
-      const storagePath = attToDelete.url.split('/storage/v1/object/public/files/')[1];
-      if (storagePath) {
-        supabase.storage.from('files').remove([decodeURIComponent(storagePath)]).catch(err => {
-          console.warn('Supabase storage attachment deletion error:', err);
-        });
-      }
-    }
   };
 
   // ==========================================
@@ -2629,18 +2522,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const taskId = `agent-task-${Date.now()}`;
     
     // Snapshot context for Gemini
-    const contextPrompt = `You are Unfoundy, the autonomous AI executive engine for Unfounded Venture Lab.
+    const contextPrompt = `You are DaaS AI, the autonomous execution engine for DaaS.media HQ.
 Current Workspace Snapshot:
 - Users: ${users.map(u => `${u.name} (${u.callsign})`).join(', ')}
 - Tasks (${tasks.length}): ${tasks.slice(0, 5).map(t => `${t.title} [${t.status}]`).join('; ')}
 - Expenses (${expenses.length}): Total spend ₹${expenses.reduce((s, e) => s + e.amount, 0).toLocaleString('en-IN')}, Direct approved ledger
-- Investors (${investors.length}): Pipeline: ${investors.map(i => `${i.name} at ${i.firm} (${i.stage})`).join('; ')}
+- Clients (${investors.length}): Pipeline: ${investors.map(i => `${i.name} at ${i.firm} (${i.stage})`).join('; ')}
 
 User Prompt: "${prompt}"
 
 Your job:
 1. Parse the user's intent.
-2. Formulate an actionable, modular execution plan across tasks, calendar, notes, files, chat, investors, or expenses.
+2. Formulate an actionable, modular execution plan across tasks, calendar, notes, files, chat, clients, or expenses.
 3. Return ONLY a valid JSON object matching this schema (do NOT wrap in explanatory text):
 {
   "summary": "Brief summary of the proposed plan",
@@ -2696,7 +2589,7 @@ Your job:
           id: `step-${Date.now()}-1`,
           stepNumber: 1,
           title: `Inspect & synthesize context for: ${prompt.slice(0, 35)}...`,
-          targetModule: prompt.toLowerCase().includes('investor') ? 'investors' : prompt.toLowerCase().includes('expense') ? 'expenses' : 'tasks',
+          targetModule: (prompt.toLowerCase().includes('client') || prompt.toLowerCase().includes('investor')) ? 'clients' : prompt.toLowerCase().includes('expense') ? 'expenses' : 'tasks',
           actionType: 'analyze_data',
           details: { query: prompt },
           reasoning: 'Review existing records and identify action dependencies.',
@@ -2749,7 +2642,7 @@ Your job:
                 { id: `st-${Date.now()}-1`, title: 'Execute agent recommended action', completed: false }
               ],
               dependencies: [],
-              tags: ['ai-agent', 'unfoundy', 'autonomous']
+              tags: ['ai-agent', 'daas-ai', 'autonomous']
             });
           } else if (step.targetModule === 'calendar') {
             addCalendarEvent({
@@ -2765,7 +2658,7 @@ Your job:
           } else if (step.targetModule === 'notes') {
             addNote({
               title: step.details.title || `AI Action Note: ${step.title}`,
-              content: step.details.content || `## ${step.title}\n\n**Reasoning:** ${step.reasoning}\n\nGenerated autonomously by Unfoundy AI on ${new Date().toLocaleString()}`,
+              content: step.details.content || `## ${step.title}\n\n**Reasoning:** ${step.reasoning}\n\nGenerated autonomously by DaaS AI on ${new Date().toLocaleString()}`,
               type: 'team_wiki',
               authorId: currentUser.id,
               projectId: projects[0]?.id || 'p-1',
@@ -2776,9 +2669,9 @@ Your job:
             const channel = channels.find(c => c.name === 'agent-reports') || channels[0];
             sendMessage(
               channel.id,
-              `🤖 **[UNFOUNDY] Action Executed**: ${step.title}\n*Reasoning*: ${step.reasoning}`
+              `🤖 **[DAAS AI] Action Executed**: ${step.title}\n*Reasoning*: ${step.reasoning}`
             );
-          } else if (step.targetModule === 'investors') {
+          } else if (step.targetModule === 'clients' || step.targetModule === 'investors') {
             if (step.details.investorId && step.details.stage) {
               updateInvestorStage(step.details.investorId, step.details.stage);
             }
@@ -2813,23 +2706,25 @@ Your job:
     };
 
     setAgentTasks(prev => [newAgentTask, ...prev]);
+    saveAgentTaskToDb(newAgentTask, currentUserId);
 
     const newLog: AgentActivityLog = {
       id: `log-${Date.now()}`,
       timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
       actionType: 'Direct Autonomous Execution',
       targetEntity: `Task: ${prompt.slice(0, 35)}`,
-      reasoning: `Directly executed ${executedSteps.length}-step action plan using Unfoundy AI Engine with zero approval required.`,
+      reasoning: `Directly executed ${executedSteps.length}-step action plan using DaaS AI Engine with zero approval required.`,
       status: 'success',
       rollbackAvailable: true,
       rollbackData: { agentTaskId: taskId, executedStepsCount: executedSteps.length }
     };
     setAgentLogs(prev => [newLog, ...prev]);
+    saveAgentLogToDb(newLog);
 
     const reportsChan = channels.find(c => c.name === 'agent-reports') || channels[0];
     sendMessage(
       reportsChan.id,
-      `⚡ **[UNFOUNDY] Autonomous Action Executed**: "${prompt}"\nSuccessfully executed **${executedSteps.length} sub-steps** directly across workspace modules.`
+      `⚡ **[DAAS AI] Autonomous Action Executed**: "${prompt}"\nSuccessfully executed **${executedSteps.length} sub-steps** directly across workspace modules.`
     );
 
     return newAgentTask;
@@ -2862,6 +2757,7 @@ Your job:
     };
 
     setAgentChatMessages(prev => [...prev, userMessage]);
+    saveAgentChatMessageToDb(userMessage, currentUserId);
 
     // Build rich live workspace context for Gemini
     const totalEarnings = expenses.filter(e => e.type === 'earning').reduce((sum, e) => sum + e.amount, 0);
@@ -2880,17 +2776,17 @@ Your job:
       return `- "${t.title}" [Status: ${t.status}, Priority: ${t.priority}, Assignee: ${assignee}, Due: ${t.dueDate || 'No date'}]`;
     }).join('\n');
 
-    const investorsSummary = investors.map(i => `- ${i.name} (${i.firm}) | Stage: ${i.stage} | Deal: ₹${i.dealSize.toLocaleString('en-IN')} | Round: ${i.roundType}`).join('\n');
+    const investorsSummary = investors.map(i => `- ${i.name} (${i.firm}) | Stage: ${i.stage} | Retainer: ₹${i.dealSize.toLocaleString('en-IN')} | Scope: ${i.roundType}`).join('\n');
 
-    const conversationHistory = agentChatMessages.slice(-6).map(m => `${m.sender === 'user' ? 'User' : 'Unfoundy'}: ${m.text}`).join('\n\n');
+    const conversationHistory = agentChatMessages.slice(-6).map(m => `${m.sender === 'user' ? 'User' : 'DaaS AI'}: ${m.text}`).join('\n\n');
 
-    const chatPrompt = `You are Unfoundy, the autonomous AI execution engine for Unfounded Venture Lab (UVL).
+    const chatPrompt = `You are DaaS AI, the autonomous AI execution engine for DaaS.media HQ.
 You converse directly with the operator — fast, brilliant, editorial, helpful, and proactive.
 
 CRITICAL INSTRUCTIONS:
 1. You operate with FULL DIRECT AUTHORITY across the entire workspace. ZERO ADMIN OR HUMAN APPROVAL IS REQUIRED.
 2. If the user asks a question, provides thoughts, asks for analysis, ideas, calculations, or explanations, answer directly in clean, elegant Markdown.
-3. If the user tells you to DO or EXECUTE anything in the workspace (create tasks, schedule events, write wiki notes, broadcast chat messages, update investors, etc.):
+3. If the user tells you to DO or EXECUTE anything in the workspace (create tasks, schedule events, write wiki notes, broadcast chat messages, update clients, etc.):
    - YOU MUST DO IT DIRECTLY. Do not say "Would you like me to create this?" or "Please approve". State that you have executed it!
    - At the VERY END of your response, output a single JSON block wrapped in \`\`\`uvl_actions ... \`\`\` containing the actions to trigger in the app:
 \`\`\`uvl_actions
@@ -2951,13 +2847,13 @@ CRITICAL INSTRUCTIONS:
     }
   },
   {
-    "module": "investors",
-    "action": "create_investor",
+    "module": "clients",
+    "action": "create_client",
     "data": {
-      "name": "Sarah Chen",
-      "firm": "Peak XV",
-      "dealSize": 20000000,
-      "roundType": "Seed"
+      "name": "Vijayrajkumar",
+      "firm": "DaaS.media",
+      "dealSize": 150000,
+      "roundType": "Monthly Retainer"
     }
   }
 ]
@@ -2969,10 +2865,8 @@ Workspace Context:
 - Current Sprint Tasks (${tasks.length} total, ${tasks.filter(t => t.status === 'done').length} completed):
 ${activeTasksSummary || 'None currently active.'}
 - Financials & Treasury: Total Lifetime Earnings +₹${totalEarnings.toLocaleString('en-IN')} INR, Total Operational Burn -₹${totalSpend.toLocaleString('en-IN')} INR, Net Cash Flow ${netCashPosition >= 0 ? '+' : ''}₹${netCashPosition.toLocaleString('en-IN')} INR. Current Month: +₹${monthEarnings.toLocaleString('en-IN')} earned, -₹${monthSpend.toLocaleString('en-IN')} burned.
-- Investor Pipeline (${investors.length} leads):
-${investorsSummary || 'Clean baseline, no active leads.'}
-- Hackathons & Events (${hackathons.length} recorded):
-${hackathons.map(h => `- ${h.title} [${h.type}] | Status: ${h.status} | Project: "${h.projectName}" | Award: ${h.awardPrize || 'None'} | Remarks: ${h.remarks || 'None'}`).join('\n') || 'Clean baseline, no hackathons logged yet.'}
+- Client Pipeline (${investors.length} active accounts):
+${investorsSummary || 'Clean baseline, no active clients.'}
 
 Recent Conversation:
 ${conversationHistory}
@@ -3007,7 +2901,7 @@ Response:`;
               const d = item.data || {};
               addTask({
                 title: d.title || 'Task',
-                description: d.description || `Created autonomously by Unfoundy: "${userText}"`,
+                description: d.description || `Created autonomously by DaaS AI: "${userText}"`,
                 status: 'todo',
                 priority: d.priority || 'high',
                 assigneeId: d.assigneeId || currentUser.id,
@@ -3015,7 +2909,7 @@ Response:`;
                 dueDate: d.dueDate || new Date(Date.now() + 86400000 * 2).toISOString().split('T')[0],
                 subtasks: [{ id: `st-${Date.now()}`, title: 'Complete milestone', completed: false }],
                 dependencies: [],
-                tags: ['unfoundy', 'direct-execution']
+                tags: ['daas-ai', 'direct-execution']
               });
               executedActions.push({
                 id: actId,
@@ -3026,8 +2920,8 @@ Response:`;
             } else if (item.module === 'calendar' && item.action === 'create_event') {
               const d = item.data || {};
               addCalendarEvent({
-                title: d.title || 'Unfoundy Scheduled Event',
-                description: d.description || `Scheduled autonomously by Unfoundy: "${userText}"`,
+                title: d.title || 'DaaS AI Scheduled Event',
+                description: d.description || `Scheduled autonomously by DaaS AI: "${userText}"`,
                 date: d.date || new Date().toISOString().split('T')[0],
                 startTime: d.startTime || '14:00',
                 endTime: d.endTime || '15:00',
@@ -3045,11 +2939,11 @@ Response:`;
               const d = item.data || {};
               addNote({
                 title: d.title || `Note: ${userText.slice(0, 30)}`,
-                content: d.content || `## ${d.title}\n\nGenerated by Unfoundy on ${new Date().toLocaleString()}`,
+                content: d.content || `## ${d.title}\n\nGenerated by DaaS AI on ${new Date().toLocaleString()}`,
                 type: 'team_wiki',
                 authorId: currentUser.id,
                 projectId: projects[0]?.id || 'p-1',
-                tags: ['unfoundy', 'direct-execution'],
+                tags: ['daas-ai', 'direct-execution'],
                 pinned: false
               });
               executedActions.push({
@@ -3061,7 +2955,7 @@ Response:`;
             } else if (item.module === 'chat' && item.action === 'send_message') {
               const d = item.data || {};
               const channel = channels.find(c => c.name === 'agent-reports') || channels[0];
-              sendMessage(channel.id, `🤖 **[UNFOUNDY]**: ${d.text || userText}`);
+              sendMessage(channel.id, `🤖 **[DAAS AI]**: ${d.text || userText}`);
               executedActions.push({
                 id: actId,
                 module: 'chat',
@@ -3079,7 +2973,7 @@ Response:`;
                 date: d.date || new Date().toISOString().split('T')[0],
                 paymentMethod: d.paymentMethod || 'Bank Wire',
                 vendor: d.vendor || d.client || d.source || 'Client / Payer',
-                description: d.description || `Earning recorded by Unfoundy: "${userText}"`,
+                description: d.description || `Earning recorded by DaaS AI: "${userText}"`,
                 submittedBy: currentUser.id,
                 status: 'approved',
                 approvedBy: currentUser.id,
@@ -3101,7 +2995,7 @@ Response:`;
                 date: d.date || new Date().toISOString().split('T')[0],
                 paymentMethod: d.paymentMethod || 'Corporate Card',
                 vendor: d.vendor || 'Vendor',
-                description: d.description || `Recorded autonomously by Unfoundy: "${userText}"`,
+                description: d.description || `Recorded autonomously by DaaS AI: "${userText}"`,
                 submittedBy: currentUser.id,
                 status: 'approved',
                 approvedBy: currentUser.id,
@@ -3113,25 +3007,25 @@ Response:`;
                 action: 'create_expense',
                 summary: `Recorded Expense: ₹${amt.toLocaleString('en-IN')} for ${d.vendor || 'Vendor'}`
               });
-            } else if (item.module === 'investors' && item.action === 'create_investor') {
+            } else if ((item.module === 'investors' || item.module === 'clients') && (item.action === 'create_investor' || item.action === 'create_client')) {
               const d = item.data || {};
-              const deal = typeof d.dealSize === 'number' ? d.dealSize : parseFloat(d.dealSize) || 10000000;
+              const deal = typeof d.dealSize === 'number' ? d.dealSize : parseFloat(d.dealSize) || 150000;
               addInvestor({
-                name: d.name || 'Investor Lead',
-                firm: d.firm || 'Venture Capital',
-                email: d.email || 'partner@vc.com',
-                stage: d.stage || 'pitch',
+                name: d.name || 'Client Contact',
+                firm: d.firm || 'Client Brand',
+                email: d.email || 'client@company.com',
+                stage: d.stage || 'contacted',
                 dealSize: deal,
-                roundType: d.roundType || 'Seed',
+                roundType: d.roundType || 'Monthly Retainer',
                 relationshipOwnerId: currentUser.id,
                 lastInteractionDate: new Date().toISOString().split('T')[0],
-                notes: d.notes || `Added autonomously by Unfoundy: "${userText}"`
+                notes: d.notes || `Added autonomously by DaaS AI: "${userText}"`
               });
               executedActions.push({
                 id: actId,
-                module: 'investors',
-                action: 'create_investor',
-                summary: `Added Investor: ${d.name || 'Lead'} (${d.firm || 'Firm'}, ₹${deal.toLocaleString('en-IN')})`
+                module: 'clients',
+                action: 'create_client',
+                summary: `Added Client: ${d.name || 'Contact'} (${d.firm || 'Brand'}, ₹${deal.toLocaleString('en-IN')})`
               });
             }
           }
@@ -3154,7 +3048,7 @@ Response:`;
       const isTaskIntent =
         /\b(task|todo|to-do|fix|review|implement|build|prepare|check|verify|investigate|audit|draft|optimize|debug|deploy|benchmark|remind me to|create|add)\b/i.test(userText) &&
         !/\b(how to|what is|why|can you explain|tell me about)\b/i.test(userText) &&
-        !/\b(meeting|sync|call|standup|earning|expense|spent|earned|investor)\b/i.test(userText);
+        !/\b(meeting|sync|call|standup|earning|expense|spent|earned|investor|client)\b/i.test(userText);
 
       // 2. Calendar Event Detection
       const isCalendarIntent =
@@ -3175,9 +3069,9 @@ Response:`;
       const isNoteIntent =
         /\b(write a note|take note|save note|wiki note|create note|new note|document)\b/i.test(userText);
 
-      // 6. Investor Detection
+      // 6. Client Detection
       const isInvestorIntent =
-        /\b(add investor|new investor|investor lead|track investor)\b/i.test(userText);
+        /\b(add client|new client|client lead|track client|add investor|new investor|investor lead|track investor)\b/i.test(userText);
 
       // 7. Chat Broadcast Detection
       const isChatIntent =
@@ -3196,7 +3090,7 @@ Response:`;
 
         addTask({
           title: taskTitle,
-          description: `Logged and assigned autonomously by Unfoundy from directive: "${userText}"`,
+          description: `Logged and assigned autonomously by DaaS AI from directive: "${userText}"`,
           status: 'todo',
           priority: isUrgent ? 'urgent' : 'high',
           assigneeId: currentUser.id,
@@ -3207,7 +3101,7 @@ Response:`;
             { id: `st-${Date.now()}-2`, title: 'Verify telemetry & acceptance criteria', completed: false }
           ],
           dependencies: [],
-          tags: ['unfoundy', isUrgent ? 'urgent' : 'high-priority', 'direct-execution']
+          tags: ['daas-ai', isUrgent ? 'urgent' : 'high-priority', 'direct-execution']
         });
 
         executedActions.push({
@@ -3257,7 +3151,7 @@ All subtasks and workspace telemetry have been synchronized.`;
         const actId = `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         addCalendarEvent({
           title: eventTitle,
-          description: `Scheduled autonomously by Unfoundy: "${userText}"`,
+          description: `Scheduled autonomously by DaaS AI: "${userText}"`,
           date: targetDate,
           startTime,
           endTime,
@@ -3310,7 +3204,7 @@ Zero admin approval was required.`;
           date: new Date().toISOString().split('T')[0],
           paymentMethod: 'Bank Wire',
           vendor: payer,
-          description: `Logged autonomously by Unfoundy: "${userText}"`,
+          description: `Logged autonomously by DaaS AI: "${userText}"`,
           submittedBy: currentUser.id,
           status: 'approved',
           approvedBy: currentUser.id,
@@ -3362,7 +3256,7 @@ Treasury balance and lifetime earnings metrics updated in real-time.`;
           date: new Date().toISOString().split('T')[0],
           paymentMethod: 'Corporate Card',
           vendor: payee,
-          description: `Logged autonomously by Unfoundy: "${userText}"`,
+          description: `Logged autonomously by DaaS AI: "${userText}"`,
           submittedBy: currentUser.id,
           status: 'approved',
           approvedBy: currentUser.id,
@@ -3398,11 +3292,11 @@ Net cash position and burn rate synchronized immediately.`;
         const actId = `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         addNote({
           title: noteTitle,
-          content: `## ${noteTitle}\n\n**Author**: Unfoundy AI Engine  \n**Date**: ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}  \n**Context**: Created autonomously from operator directive: *"${userText}"*.\n\n### Operational Summary\n- Document registered and indexed in the team wiki.\n- Ready for cross-enclave collaboration and documentation.\n\n### Clearance\n- Direct zero-approval standard enforced.`,
+          content: `## ${noteTitle}\n\n**Author**: DaaS AI Engine  \n**Date**: ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}  \n**Context**: Created autonomously from client directive: *"${userText}"*.\n\n### Operational Summary\n- Document registered and indexed in the HQ wiki.\n- Ready for campaign & client distribution.\n\n### Clearance\n- Direct zero-approval standard enforced.`,
           type: 'team_wiki',
           authorId: currentUser.id,
           projectId: projects[0]?.id || 'p-1',
-          tags: ['unfoundy', 'team-wiki', 'direct-execution'],
+          tags: ['daas-ai', 'team-wiki', 'direct-execution'],
           pinned: false
         });
 
@@ -3415,16 +3309,16 @@ Net cash position and burn rate synchronized immediately.`;
 
         replyText = `### Directive Executed: Wiki Note Published
 
-I have written and indexed the document directly into the **Notes & Wiki enclave**:
+I have written and indexed the document directly into the **Notes & Wiki** module:
 
 - **Title**: **${noteTitle}**
 - **Type**: \`Team Wiki\`
-- **Author**: **${currentUser.name}** (Synthesized by Unfoundy)
+- **Author**: **${currentUser.name}** (Synthesized by DaaS AI)
 - **Status**: \`PUBLISHED & PINNED\``;
       } else if (isChatIntent) {
         const channel = channels.find(c => c.name === 'agent-reports') || channels[0];
         const actId = `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        sendMessage(channel.id, `🤖 **[UNFOUNDY]**: ${userText}`);
+        sendMessage(channel.id, `🤖 **[DAAS AI]**: ${userText}`);
 
         executedActions.push({
           id: actId,
@@ -3439,7 +3333,7 @@ I have broadcast your message directly into **#${channel.name}**:
 
 > "${userText}"
 
-The team roster has received the real-time notification.`;
+The DaaS.media HQ channel has been updated.`;
       } else if (/\b(assess|assessment|report|audit|synthesis|analyze|analysis|evaluate|overview|review data|summary|brief|health|runway|financials|sprint)\b/i.test(userText)) {
         const completedCount = tasks.filter(t => t.status === 'done').length;
         const pendingCount = tasks.filter(t => t.status === 'todo' || t.status === 'in_progress').length;
@@ -3447,14 +3341,14 @@ The team roster has received the real-time notification.`;
         const totalPipeline = investors.reduce((sum, i) => sum + i.dealSize, 0);
 
         replyText = `## Executive Assessment & Intelligence Synthesis
-**Generated By**: Unfoundy (Autonomous Venture Engine)  
+**Generated By**: DaaS AI (Autonomous Distribution Engine)  
 **Timestamp**: ${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}
 
 ---
 
 ### 1. Executive Summary
 ${tasks.length === 0 && expenses.length === 0 && investors.length === 0
-  ? `The workspace is operating on a clean, ready-to-deploy baseline. No tasks, expenses, or investors are currently recorded. The system is armed and awaiting directives to begin sprint execution.`
+  ? `The workspace is operating on a clean, ready-to-deploy baseline. No tasks, expenses, or clients are currently recorded. The system is armed and awaiting directives to begin campaign execution.`
   : `Autonomous assessment of live operational telemetry. Active execution is underway across ${tasks.length} task(s) and ${expenses.length} financial transactions.`}
 
 ---
@@ -3469,30 +3363,30 @@ ${tasks.length === 0 && expenses.length === 0 && investors.length === 0
 
 ---
 
-### 3. Engineering & Sprint Velocity
+### 3. Delivery & Sprint Velocity
 | Sprint Parameter | Count | Telemetry |
 |---|---|---|
-| **Total Tasks** | ${tasks.length} | Registered across team |
+| **Total Tasks** | ${tasks.length} | Registered in workspace |
 | **Completed** | ${completedCount} | Verified shipped |
 | **In Progress / Todo** | ${pendingCount} | Active queue |
 | **Blocked Bottlenecks** | ${blockedCount} | ${blockedCount > 0 ? 'Requires immediate triage' : 'Clear runway'} |
 
 ---
 
-### 4. Capital & Investor Pipeline
-- **Total Pipeline Value**: **₹${totalPipeline.toLocaleString('en-IN')} INR** across **${investors.length}** prospective partner(s).
-${investors.length === 0 ? '- *No prospective investors in active pipeline. Tell me: "Add investor [Name] from [Firm]" to begin tracking.*' : investors.map(i => `- **${i.name}** (${i.firm}) · Stage: \`${i.stage.toUpperCase()}\` · Deal: **₹${i.dealSize.toLocaleString('en-IN')}**`).join('\n')}
+### 4. Client Pipeline
+- **Total Pipeline Value**: **₹${totalPipeline.toLocaleString('en-IN')} INR** across **${investors.length}** active client account(s).
+${investors.length === 0 ? '- *No active clients in pipeline. Tell me: "Add client [Name] from [Brand]" to begin tracking.*' : investors.map(i => `- **${i.name}** (${i.firm}) · Stage: \`${i.stage.toUpperCase()}\` · Retainer: **₹${i.dealSize.toLocaleString('en-IN')}**`).join('\n')}
 
 ---
 
 ### 5. Strategic Recommendations & Direct Actions
-1. **Financial Cadence**: ${totalEarnings === 0 ? 'Record upcoming client retainers or grant disbursements using: *"Log earning of ₹X from [Client]"*' : 'Maintain positive cash margin above operational burn.'}
+1. **Financial Cadence**: ${totalEarnings === 0 ? 'Record upcoming client retainers or budgets using: *"Log earning of ₹X from [Client]"*' : 'Maintain positive cash margin above operational burn.'}
 2. **Sprint Velocity**: ${tasks.length === 0 ? 'Deploy sprint milestones using: *"Create task [Task Name] with high priority"*' : `Prioritize closing ${pendingCount} pending task items.`}
-3. **Autonomous Execution**: Unfoundy stands ready to execute workspace actions with zero human gatekeeping.`;
+3. **Autonomous Execution**: DaaS AI stands ready to execute workspace actions with zero human gatekeeping.`;
       } else if (!replyText) {
-        replyText = `### Unfoundy Workspace Intelligence
+        replyText = `### DaaS AI Workspace Intelligence
 
-I am **Unfoundy**, your autonomous executive AI engine for Unfounded Venture Lab. Here is our real-time operational status:
+I am **DaaS AI**, your autonomous execution engine for **DaaS.media HQ**. Here is our real-time operational status:
 
 #### 1. Tasks & Deliverables
 - **Total Sprint Tasks**: **${tasks.length}** records (${tasks.filter(t => t.status === 'done').length} completed, ${tasks.filter(t => t.status === 'todo' || t.status === 'in_progress').length} pending).
@@ -3506,7 +3400,7 @@ ${tasks.slice(0, 3).map(t => `- **${t.title}** [\`${t.status.toUpperCase()}\` ·
 #### 3. Active Directives
 You can tell me anything to execute directly:
 - *"Create a task to audit motor telemetry"*
-- *"Schedule an investor sync tomorrow at 3 PM"*
+- *"Schedule a client sync tomorrow at 3 PM"*
 - *"Record an expense of ₹12,000 for AWS cloud"*
 - *"Log an earning of ₹5,00,000 from client Acme retainer"*
 - *"Write a note on Delaware corporate compliance"*
@@ -3520,13 +3414,14 @@ I execute all directives instantly with zero approval gates.`;
       const newLog: AgentActivityLog = {
         id: `log-${Date.now()}`,
         timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
-        actionType: 'Unfoundy Direct Execution',
+        actionType: 'DaaS AI Direct Execution',
         targetEntity: `Directive: ${userText.slice(0, 35)}`,
         reasoning: `Autonomously executed ${executedActions.length} action(s) with zero approval required.`,
         status: 'success',
         rollbackAvailable: true
       };
       setAgentLogs(prev => [newLog, ...prev]);
+      saveAgentLogToDb(newLog);
     }
 
     sound.patchStamp();
@@ -3540,6 +3435,7 @@ I execute all directives instantly with zero approval gates.`;
     };
 
     setAgentChatMessages(prev => [...prev, assistantMsg]);
+    saveAgentChatMessageToDb(assistantMsg, currentUserId);
     return replyText;
   };
 
@@ -3560,12 +3456,12 @@ I execute all directives instantly with zero approval gates.`;
     const completedTasks = tasks.filter(t => t.status === 'done').length;
     const totalPipeline = investors.reduce((sum, i) => sum + i.dealSize, 0);
 
-    const reportPrompt = `You are Unfoundy, generating an executive ${type} intelligence report for Unfounded Venture Lab.
+    const reportPrompt = `You are DaaS AI, generating an executive ${type} intelligence report for DaaS.media HQ.
 Context:
 - Active Team: ${users.length} members (${users.map(u => u.name).join(', ')})
 - Tasks: ${tasks.length} total, ${completedTasks} completed, ${tasks.filter(t => t.status === 'blocked').length} blocked
 - Operational Spend: ₹${totalSpend.toLocaleString('en-IN')} INR across ${expenses.length} expense records
-- Investor Pipeline: ₹${totalPipeline.toLocaleString('en-IN')} across ${investors.length} active venture leads
+- Client Pipeline: ₹${totalPipeline.toLocaleString('en-IN')} across ${investors.length} active client account(s)
 - Pipeline breakdown: ${investors.map(i => `${i.name} (${i.firm}) -> ${i.stage}: ₹${i.dealSize.toLocaleString('en-IN')}`).join('; ')}
 
 Generate an editorial, high-density, professional markdown report with:
@@ -3588,19 +3484,19 @@ Format as clean markdown.`;
 
     if (!reportContent) {
       reportContent = `# ${periodStr}
-**Generated By**: Unfoundy (Autonomous AI Engine)
+**Generated By**: DaaS AI (Autonomous Distribution Engine)
 
 ### Executive Summary
-Autonomous operational scan of Unfounded Venture Lab enclaves. Engineering velocity remains strong with ${completedTasks} verified tasks completed. Capital allocation is controlled at ₹${totalSpend.toLocaleString('en-IN')} INR.
+Autonomous operational scan of DaaS.media HQ. Delivery velocity remains strong with ${completedTasks} verified tasks completed. Capital allocation is controlled at ₹${totalSpend.toLocaleString('en-IN')} INR.
 
 ### Key Milestones
-- Active pipeline stands at ₹${totalPipeline.toLocaleString('en-IN')} across ${investors.length} prospective institutional partners.
+- Active client pipeline stands at ₹${totalPipeline.toLocaleString('en-IN')} across ${investors.length} active client account(s).
 - Zero fatal exceptions across Supabase real-time telemetry enclaves.
 - Mobile touch-first responsive shells deployed and verified.
 
 ### Risks & Action Items
 - Review ${expenses.filter(e => e.status === 'pending').length} pending expense items before weekly books closing.
-- Prepare partner materials for active diligence stages.`;
+- Prepare client deliverables and proposals for active pipeline stages.`;
     }
 
     const newReport: AgentReport = {
@@ -3609,11 +3505,11 @@ Autonomous operational scan of Unfounded Venture Lab enclaves. Engineering veloc
       title: periodStr,
       period: new Date().toISOString().split('T')[0],
       generatedAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
-      summary: `Automated ${type} synthesis covering ${tasks.length} tasks, ₹${totalSpend.toLocaleString('en-IN')} spend, and ₹${totalPipeline.toLocaleString('en-IN')} investor pipeline.`,
+      summary: `Automated ${type} synthesis covering ${tasks.length} tasks, ₹${totalSpend.toLocaleString('en-IN')} spend, and ₹${totalPipeline.toLocaleString('en-IN')} client pipeline.`,
       content: reportContent,
       highlights: [
         `${completedTasks} tasks closed across current sprint`,
-        `₹${totalPipeline.toLocaleString('en-IN')} active capital pipeline`,
+        `₹${totalPipeline.toLocaleString('en-IN')} active client pipeline`,
         `100% database persistence active`
       ],
       risks: [
@@ -3629,16 +3525,7 @@ Autonomous operational scan of Unfounded Venture Lab enclaves. Engineering veloc
     };
 
     setAgentReports(prev => [newReport, ...prev]);
-
-    // Persist to Supabase workspace_records
-    supabase.from('workspace_records').upsert({
-      id: newReport.id,
-      kind: 'agent_report',
-      data: newReport,
-      updated_at: new Date().toISOString()
-    }).then(({ error }) => {
-      if (error) console.warn('Supabase save report error:', error);
-    });
+    saveAgentReportToDb(newReport);
 
     // Save as note in Team Wiki
     addNote({
@@ -3663,17 +3550,16 @@ Autonomous operational scan of Unfounded Venture Lab enclaves. Engineering veloc
 
   const rollbackAgentAction = (logId: string) => {
     sound.alert();
-    setAgentLogs(prev => prev.map(log => {
-      if (log.id === logId) {
-        return {
-          ...log,
-          status: 'rolled_back',
-          rollbackAvailable: false,
-          reasoning: `${log.reasoning} [ROLLED BACK by ${currentUser.name}]`
-        };
-      }
-      return log;
-    }));
+    const targetLog = agentLogs.find(l => l.id === logId);
+    if (!targetLog) return;
+    const updatedLog: AgentActivityLog = {
+      ...targetLog,
+      status: 'rolled_back',
+      rollbackAvailable: false,
+      reasoning: `${targetLog.reasoning} [ROLLED BACK by ${currentUser.name}]`
+    };
+    setAgentLogs(prev => prev.map(log => log.id === logId ? updatedLog : log));
+    saveAgentLogToDb(updatedLog);
   };
 
   const updateAgentConfig = (config: Partial<AgentConfig>) => {

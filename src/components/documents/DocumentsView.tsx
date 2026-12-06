@@ -1,11 +1,6 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useWorkspace } from '../../context/WorkspaceContext';
-import {
-  UVLDocument,
-  UVLShareLink,
-  UVLDocumentVersion,
-  UVLDocumentSession
-} from '../../types';
+import { UVLDocument } from '../../types';
 import {
   FileText,
   UploadCloud,
@@ -15,23 +10,33 @@ import {
   Settings,
   Plus,
   Search,
-  Folder,
   Copy,
   Check,
   QrCode,
   Lock,
   Mail,
   Download,
-  AlertTriangle,
-  Clock,
   Trash2,
-  Eye,
   History,
-  ShieldCheck,
   FileSpreadsheet,
   ChevronRight,
-  ExternalLink
+  ExternalLink,
+  ScanLine,
+  Sparkles,
+  ScanText,
+  PenTool,
+  ChevronDown,
+  ChevronUp,
+  X
 } from 'lucide-react';
+import { DocScannerStudio } from './DocScannerStudio';
+import { generateQRCodeDataUrl, generateQRCodeSvg } from '../../lib/qrCodeHelper';
+import { retrieveDocumentBlob } from '../../lib/documentStorage';
+import {
+  cleanOcrTextWithGemini,
+  extractTextFromImage,
+  pdfToImageDataUrls
+} from '../../lib/docScannerEngine';
 import { sound } from '../../utils/sound';
 
 export const DocumentsView: React.FC = () => {
@@ -41,11 +46,13 @@ export const DocumentsView: React.FC = () => {
     shareLinks,
     documentSessions,
     uploadDocument,
+    updateDocument,
     uploadDocumentVersion,
     createShareLink,
     revokeShareLink,
     deleteDocument,
     getDocumentAnalytics,
+    setActiveTab,
     auditLogs
   } = useWorkspace();
 
@@ -56,10 +63,21 @@ export const DocumentsView: React.FC = () => {
 
   // Modals state
   const [uploadModalOpen, setUploadModalOpen] = useState<boolean>(false);
+  const [scannerStudioOpen, setScannerStudioOpen] = useState<boolean>(false);
+  const [scannerTargetDoc, setScannerTargetDoc] = useState<UVLDocument | null>(null);
   const [newVersionModalOpen, setNewVersionModalOpen] = useState<boolean>(false);
   const [createLinkModalOpen, setCreateLinkModalOpen] = useState<boolean>(false);
   const [qrModalUrl, setQrModalUrl] = useState<string | null>(null);
+  const [qrModalPng, setQrModalPng] = useState<string | null>(null);
+  const [qrModalSvg, setQrModalSvg] = useState<string | null>(null);
+  const [qrModalTitle, setQrModalTitle] = useState<string>('');
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
+
+  // OCR Text Inspector state
+  const [ocrInspectorOpen, setOcrInspectorOpen] = useState<boolean>(false);
+  const [ocrDraftText, setOcrDraftText] = useState<string>('');
+  const [isRunningDocOcr, setIsRunningDocOcr] = useState<boolean>(false);
+  const [ocrStatusMsg, setOcrStatusMsg] = useState<string>('');
 
   // Upload Form State
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -94,18 +112,26 @@ export const DocumentsView: React.FC = () => {
     return documents[0] || null;
   }, [documents, selectedDocId]);
 
+  useEffect(() => {
+    setOcrDraftText(activeDoc?.ocrText || '');
+    setOcrStatusMsg('');
+  }, [activeDoc?.id, activeDoc?.ocrText]);
+
   // Folders list
   const folders = useMemo(() => {
     const set = new Set(documents.map(d => d.folder || 'General'));
     return ['All', ...Array.from(set)];
   }, [documents]);
 
-  // Filtered documents
+  // Filtered documents (matches name, description, and OCR full-text metadata)
   const filteredDocs = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
     return documents.filter(d => {
       const matchesSearch =
-        d.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        d.description.toLowerCase().includes(searchQuery.toLowerCase());
+        !q ||
+        d.name.toLowerCase().includes(q) ||
+        d.description.toLowerCase().includes(q) ||
+        (d.ocrText || '').toLowerCase().includes(q);
       const matchesFolder = selectedFolder === 'All' || d.folder === selectedFolder;
       return matchesSearch && matchesFolder;
     });
@@ -128,6 +154,48 @@ export const DocumentsView: React.FC = () => {
     navigator.clipboard.writeText(url);
     setCopiedToken(token);
     setTimeout(() => setCopiedToken(null), 2500);
+  };
+
+  // Open Share Link QR Code Modal
+  const handleOpenShareQrModal = async (token: string, label: string) => {
+    sound.click();
+    const url = `${window.location.origin}/d/${token}`;
+    setQrModalUrl(url);
+    setQrModalTitle(label);
+    setQrModalPng(null);
+    setQrModalSvg(null);
+    const [png, svg] = await Promise.all([
+      generateQRCodeDataUrl(url),
+      generateQRCodeSvg(url)
+    ]);
+    setQrModalPng(png);
+    setQrModalSvg(svg);
+  };
+
+  // Run OCR directly on page 1 of activeDoc
+  const handleRunOcrOnActiveDoc = async () => {
+    if (!activeDoc) return;
+    setIsRunningDocOcr(true);
+    setOcrStatusMsg('Rendering PDF page 1 for OCR...');
+    try {
+      const blob = await retrieveDocumentBlob(activeDoc.storagePath);
+      if (!blob) throw new Error('PDF file not found in local or remote storage.');
+      const buf = await blob.arrayBuffer();
+      const pages = await pdfToImageDataUrls(buf, { scale: 1.6, maxPages: 1 });
+      if (!pages[0]) throw new Error('Could not render PDF page for OCR.');
+      const res = await extractTextFromImage(pages[0].dataUrl, {
+        lang: 'eng',
+        onProgress: pct => setOcrStatusMsg(`Running Tesseract OCR (${pct}%)...`)
+      });
+      setOcrDraftText(res.text);
+      await updateDocument(activeDoc.id, { ocrText: res.text });
+      setOcrInspectorOpen(true);
+      setOcrStatusMsg(`OCR saved (${res.confidence}% confidence).`);
+    } catch (err: any) {
+      setOcrStatusMsg(err?.message || 'OCR failed.');
+    } finally {
+      setIsRunningDocOcr(false);
+    }
   };
 
   // Submit Upload Document
@@ -267,16 +335,17 @@ export const DocumentsView: React.FC = () => {
         </div>
 
         {/* Action Buttons & Tabs */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center bg-[#F5F5F7] border border-[#E5E5E7] rounded-full p-1 text-xs font-medium">
             <button
               onClick={() => {
                 sound.click();
                 setActiveSubTab('library');
               }}
-              className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
-                activeSubTab === 'library' ? 'bg-black text-white font-semibold shadow-sm' : 'text-[#6E6E73] hover:text-black'
+              className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === 'library' ? 'font-semibold shadow-sm' : 'text-[#6E6E73] hover:text-black'
               }`}
+              style={activeSubTab === 'library' ? { backgroundColor: '#111111', color: '#FFFFFF' } : undefined}
             >
               <FileText size={13} />
               <span>Library</span>
@@ -286,9 +355,10 @@ export const DocumentsView: React.FC = () => {
                 sound.click();
                 setActiveSubTab('analytics');
               }}
-              className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
-                activeSubTab === 'analytics' ? 'bg-black text-white font-semibold shadow-sm' : 'text-[#6E6E73] hover:text-black'
+              className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === 'analytics' ? 'font-semibold shadow-sm' : 'text-[#6E6E73] hover:text-black'
               }`}
+              style={activeSubTab === 'analytics' ? { backgroundColor: '#111111', color: '#FFFFFF' } : undefined}
             >
               <BarChart3 size={13} />
               <span>Analytics</span>
@@ -298,9 +368,10 @@ export const DocumentsView: React.FC = () => {
                 sound.click();
                 setActiveSubTab('sessions');
               }}
-              className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
-                activeSubTab === 'sessions' ? 'bg-black text-white font-semibold shadow-sm' : 'text-[#6E6E73] hover:text-black'
+              className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === 'sessions' ? 'font-semibold shadow-sm' : 'text-[#6E6E73] hover:text-black'
               }`}
+              style={activeSubTab === 'sessions' ? { backgroundColor: '#111111', color: '#FFFFFF' } : undefined}
             >
               <Users size={13} />
               <span>Visitor Sessions</span>
@@ -310,9 +381,10 @@ export const DocumentsView: React.FC = () => {
                 sound.click();
                 setActiveSubTab('settings');
               }}
-              className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
-                activeSubTab === 'settings' ? 'bg-black text-white font-semibold shadow-sm' : 'text-[#6E6E73] hover:text-black'
+              className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === 'settings' ? 'font-semibold shadow-sm' : 'text-[#6E6E73] hover:text-black'
               }`}
+              style={activeSubTab === 'settings' ? { backgroundColor: '#111111', color: '#FFFFFF' } : undefined}
             >
               <Settings size={13} />
               <span>Settings</span>
@@ -320,11 +392,26 @@ export const DocumentsView: React.FC = () => {
           </div>
 
           <button
+            type="button"
+            onClick={() => {
+              sound.click();
+              setScannerTargetDoc(null);
+              setScannerStudioOpen(true);
+            }}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all shadow-md cursor-pointer"
+            style={{ backgroundColor: '#2563EB', color: '#FFFFFF' }}
+          >
+            <ScanLine size={14} />
+            <span>Scan / PDF Studio</span>
+          </button>
+
+          <button
             onClick={() => {
               sound.click();
               setUploadModalOpen(true);
             }}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black hover:bg-neutral-800 text-white text-xs font-semibold transition-all shadow-md cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all shadow-md cursor-pointer"
+            style={{ backgroundColor: '#111111', color: '#FFFFFF' }}
           >
             <UploadCloud size={14} />
             <span>Upload PDF</span>
@@ -376,7 +463,8 @@ export const DocumentsView: React.FC = () => {
                   </p>
                   <button
                     onClick={() => setUploadModalOpen(true)}
-                    className="px-4 py-2 rounded-full bg-black text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    style={{ backgroundColor: '#111111', color: '#FFFFFF' }}
                   >
                     <Plus size={13} />
                     <span>Upload Pitch Deck</span>
@@ -416,11 +504,21 @@ export const DocumentsView: React.FC = () => {
                           )}
 
                           <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <h3 className="text-sm font-semibold text-black leading-tight">{doc.name}</h3>
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F5F5F7] border border-[#E5E5E7] text-[#6E6E73] font-mono">
                                 v{doc.currentVersionNumber}
                               </span>
+                              {doc.sourceMode === 'scanner' && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 font-bold uppercase">
+                                  SCAN
+                                </span>
+                              )}
+                              {doc.ocrText && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold uppercase">
+                                  OCR
+                                </span>
+                              )}
                             </div>
                             <p className="text-[11px] text-[#6E6E73] mt-0.5 line-clamp-1">{doc.description || 'No description'}</p>
 
@@ -478,11 +576,26 @@ export const DocumentsView: React.FC = () => {
 
                     <div className="flex items-center gap-2 flex-wrap">
                       <button
+                        type="button"
+                        onClick={() => {
+                          sound.click();
+                          setScannerTargetDoc(activeDoc);
+                          setScannerStudioOpen(true);
+                        }}
+                        className="px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+                        style={{ backgroundColor: '#2563EB', color: '#FFFFFF' }}
+                        title="Open in DocScanner Studio to crop, filter, e-sign, split, compress, or extract OCR"
+                      >
+                        <PenTool size={13} />
+                        <span>Edit / Sign / PDF Tools</span>
+                      </button>
+
+                      <button
                         onClick={() => {
                           sound.click();
                           setNewVersionModalOpen(true);
                         }}
-                        className="px-3 py-1.5 rounded-full border border-[#E5E5E7] bg-[#F5F5F7] hover:bg-[#EBEBED] text-black text-xs font-semibold flex items-center gap-1.5 transition-all"
+                        className="px-3 py-1.5 rounded-full border border-[#E5E5E7] bg-[#F5F5F7] hover:bg-[#EBEBED] text-black text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
                         title="Upload replacement version (preserves links)"
                       >
                         <History size={13} />
@@ -494,7 +607,8 @@ export const DocumentsView: React.FC = () => {
                           sound.click();
                           setCreateLinkModalOpen(true);
                         }}
-                        className="px-3.5 py-1.5 rounded-full bg-black hover:bg-neutral-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
+                        className="px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                        style={{ backgroundColor: '#111111', color: '#FFFFFF' }}
                       >
                         <Share2 size={13} />
                         <span>Create Share Link</span>
@@ -530,6 +644,84 @@ export const DocumentsView: React.FC = () => {
                           <span className="text-[#A1A1AA]">{new Date(ver.createdAt).toLocaleDateString()}</span>
                         </div>
                       ))}
+                  </div>
+
+                  {/* Collapsible OCR Text Inspector */}
+                  <div className="mt-3 pt-3 border-t border-[#E5E5E7]">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setOcrInspectorOpen(v => !v)}
+                        className="text-xs font-semibold text-black flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <ScanText size={13} />
+                        <span>Searchable OCR Text</span>
+                        {activeDoc.ocrText && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono">
+                            {activeDoc.ocrText.length} chars
+                          </span>
+                        )}
+                        {ocrInspectorOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isRunningDocOcr}
+                        onClick={handleRunOcrOnActiveDoc}
+                        className="px-2.5 py-1 rounded-full bg-[#F5F5F7] hover:bg-[#EBEBED] border border-[#E5E5E7] text-[11px] font-semibold text-black cursor-pointer disabled:opacity-50"
+                      >
+                        {isRunningDocOcr ? 'Extracting...' : activeDoc.ocrText ? 'Re-run OCR' : 'Run OCR (Page 1)'}
+                      </button>
+                    </div>
+
+                    {ocrStatusMsg && (
+                      <p className="text-[11px] text-blue-700 mt-1">{ocrStatusMsg}</p>
+                    )}
+
+                    {ocrInspectorOpen && (
+                      <div className="mt-2.5 space-y-2">
+                        <textarea
+                          rows={4}
+                          value={ocrDraftText}
+                          onChange={e => setOcrDraftText(e.target.value)}
+                          placeholder="Run OCR on Page 1 or paste searchable text metadata..."
+                          className="w-full p-2.5 rounded-xl border border-[#E5E5E7] bg-[#F5F5F7] text-xs font-mono text-black outline-none"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={!ocrDraftText.trim() || isRunningDocOcr}
+                            onClick={async () => {
+                              setIsRunningDocOcr(true);
+                              const cleaned = await cleanOcrTextWithGemini(ocrDraftText);
+                              setOcrDraftText(cleaned);
+                              setIsRunningDocOcr(false);
+                            }}
+                            className="px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                            style={{ backgroundColor: '#2563EB', color: '#FFFFFF' }}
+                          >
+                            <Sparkles size={11} />
+                            <span>AI Clean (Gemini)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateDocument(activeDoc.id, { ocrText: ocrDraftText })}
+                            className="px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                            style={{ backgroundColor: '#111111', color: '#FFFFFF' }}
+                          >
+                            Save OCR Text
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!ocrDraftText.trim()}
+                            onClick={() => navigator.clipboard.writeText(ocrDraftText)}
+                            className="px-2.5 py-1 rounded-full bg-[#F5F5F7] border border-[#E5E5E7] text-[11px] font-semibold text-black cursor-pointer disabled:opacity-40"
+                          >
+                            Copy Text
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -646,6 +838,15 @@ export const DocumentsView: React.FC = () => {
                                     >
                                       <ExternalLink size={12} />
                                     </a>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenShareQrModal(link.token, link.label)}
+                                      className="p-1.5 rounded-full border border-[#E5E5E7] bg-[#F5F5F7] hover:bg-[#EBEBED] text-black cursor-pointer"
+                                      title="Download Share Link QR Code"
+                                    >
+                                      <QrCode size={12} />
+                                    </button>
 
                                     <button
                                       onClick={() => revokeShareLink(link.id)}
@@ -936,7 +1137,7 @@ export const DocumentsView: React.FC = () => {
       {activeSubTab === 'settings' && (
         <div className="space-y-6">
           <div className="bg-white border border-[#E5E5E7] rounded-3xl p-6 shadow-2xs space-y-4">
-            <h3 className="text-sm font-bold text-black">UVL Documents Security Configuration</h3>
+            <h3 className="text-sm font-bold text-black">DaaS.media Documents Security Configuration</h3>
             <p className="text-xs text-[#6E6E73]">
               Default security policies enforced across all document links in this workspace.
             </p>
@@ -1039,7 +1240,7 @@ export const DocumentsView: React.FC = () => {
                 <input
                   type="text"
                   required
-                  placeholder="e.g. UVL Seed Pitch Deck 2026"
+                  placeholder="e.g. DaaS.media Seed Pitch Deck 2026"
                   value={uploadName}
                   onChange={e => setUploadName(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-xl border border-[#E5E5E7] bg-[#F5F5F7] text-xs text-black outline-none"
@@ -1085,7 +1286,8 @@ export const DocumentsView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={!uploadFile || isUploading}
-                  className="px-5 py-2 rounded-full bg-black hover:bg-neutral-800 disabled:bg-neutral-300 text-white text-xs font-semibold shadow-md transition-all cursor-pointer"
+                  className="px-5 py-2 rounded-full disabled:opacity-40 text-xs font-semibold shadow-md transition-all cursor-pointer"
+                  style={{ backgroundColor: '#111111', color: '#FFFFFF' }}
                 >
                   {isUploading ? 'Inspecting & Processing...' : 'Save & Publish'}
                 </button>
@@ -1153,7 +1355,8 @@ export const DocumentsView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={!versionFile || isUploading}
-                  className="px-5 py-2 rounded-full bg-black text-white text-xs font-semibold"
+                  className="px-5 py-2 rounded-full disabled:opacity-40 text-xs font-semibold cursor-pointer"
+                  style={{ backgroundColor: '#111111', color: '#FFFFFF' }}
                 >
                   {isUploading ? 'Uploading Version...' : `Publish Version ${activeDoc.currentVersionNumber + 1}`}
                 </button>
@@ -1279,7 +1482,8 @@ export const DocumentsView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-full bg-black text-white text-xs font-semibold shadow-md"
+                  className="px-5 py-2 rounded-full text-xs font-semibold shadow-md cursor-pointer"
+                  style={{ backgroundColor: '#111111', color: '#FFFFFF' }}
                 >
                   Generate Share Link
                 </button>
@@ -1288,6 +1492,84 @@ export const DocumentsView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* MODAL 4: SHARE LINK QR CODE DOWNLOAD */}
+      {qrModalUrl && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 border border-[#E5E5E7] shadow-2xl space-y-4 text-center">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-black">Document Share QR Code</h2>
+              <button
+                type="button"
+                onClick={() => setQrModalUrl(null)}
+                className="p-1.5 rounded-full hover:bg-[#F5F5F7] text-[#6E6E73] cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <p className="text-xs text-[#6E6E73] font-medium">{qrModalTitle}</p>
+            <div className="p-4 bg-white rounded-2xl border border-[#E5E5E7] inline-block">
+              {qrModalPng ? (
+                <img src={qrModalPng} alt="Share QR" className="w-48 h-48 mx-auto" />
+              ) : (
+                <div className="w-48 h-48 flex items-center justify-center text-xs text-[#6E6E73]">Generating QR...</div>
+              )}
+            </div>
+            <div className="text-[11px] font-mono bg-[#F5F5F7] p-2 rounded-xl border border-[#E5E5E7] break-all text-black">
+              {qrModalUrl}
+            </div>
+            <div className="flex gap-2 justify-center">
+              {qrModalPng && (
+                <a
+                  href={qrModalPng}
+                  download={`doc_qr_${qrModalTitle.replace(/[^a-zA-Z0-9]/g, '_')}.png`}
+                  className="px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5"
+                  style={{ backgroundColor: '#111111', color: '#FFFFFF' }}
+                >
+                  <Download size={13} />
+                  <span>Download PNG</span>
+                </a>
+              )}
+              {qrModalSvg && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = new Blob([qrModalSvg], { type: 'image/svg+xml' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `doc_qr_${qrModalTitle.replace(/[^a-zA-Z0-9]/g, '_')}.svg`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="px-4 py-2 rounded-full border border-[#E5E5E7] bg-[#F5F5F7] text-xs font-semibold text-black flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download size={13} />
+                  <span>SVG</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DOCSCANNER STUDIO MODAL */}
+      <DocScannerStudio
+        isOpen={scannerStudioOpen}
+        onClose={() => {
+          setScannerStudioOpen(false);
+          setScannerTargetDoc(null);
+        }}
+        initialDocument={scannerTargetDoc}
+        onSendUrlToLinkly={url => {
+          try {
+            sessionStorage.setItem('UVL_PENDING_LINKLY_URL', url);
+          } catch {}
+          setScannerStudioOpen(false);
+          setScannerTargetDoc(null);
+          setActiveTab('campaigns');
+        }}
+      />
     </div>
   );
 };

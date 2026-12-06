@@ -37,7 +37,7 @@ export const MeetingsView: React.FC = () => {
   const [newDuration, setNewDuration] = useState('60 min');
   const [newAttendees, setNewAttendees] = useState<string[]>([currentUser.id]);
   const [newAgendaStr, setNewAgendaStr] = useState('Key milestones\nTechnical blockers\nAction assignments');
-  const [newLink, setNewLink] = useState('https://meet.unfoundedlab.internal/room/briefing');
+  const [newLink, setNewLink] = useState('https://meet.daas.media/room/briefing');
 
   // Action Item Quick Add in active meeting
   const [actionText, setActionText] = useState('');

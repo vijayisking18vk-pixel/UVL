@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { PatchAvatar } from '../common/PatchAvatar';
+import { DaasFourPointStar } from '../common/BrandPatchBadge';
 import {
   CheckSquare,
   Calendar,
@@ -79,23 +80,27 @@ export const DashboardView: React.FC = () => {
 
   return (
     <div className="space-y-10">
-      {/* SECTION 1: HERO DISPLAY (Apple Radical Simplicity & Whitespace) */}
-      <section className="pb-8 border-b border-[#E5E5E7]">
+      {/* SECTION 1: HERO DISPLAY (DaaS.media HQ Editorial Hierarchy) */}
+      <section className="pb-8 border-b border-[#1d1c1924]">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8">
           <div className="space-y-4 max-w-2xl">
-            <div className="flex items-center gap-2 micro-label text-[#6E6E73]">
-              <span className="w-2 h-2 rounded-full bg-black inline-block" />
-              <span>Command Center</span>
-              <span className="text-[#D1D1D6]">•</span>
-              <span>Overview</span>
-              <span className="text-[#D1D1D6]">•</span>
-              <span className="font-semibold text-black">{currentUser.name}</span>
+            <div className="flex items-center gap-2 micro-label text-[#686861] uppercase">
+              <DaasFourPointStar size={11} className="text-[#ff86be]" />
+              <span>DaaS.media HQ</span>
+              <span className="text-[#1d1c1924]">•</span>
+              <span>Client Overview</span>
+              <span className="text-[#1d1c1924]">•</span>
+              <span className="font-semibold text-[#111111]">{currentUser.name}</span>
             </div>
 
-            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-serif font-semibold text-black tracking-tight leading-[1.08]">
-              Unfounded <br />
-              <span className="text-[#6E6E73] font-normal">Venture Lab.</span>
+            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-serif font-semibold text-[#111111] tracking-tight leading-[1.06]">
+              daas<span className="text-[#ff86be]">.media</span>{' '}
+              <span className="text-[#686861] font-normal">HQ.</span>
             </h1>
+
+            <p className="text-xs sm:text-sm text-[#686861] max-w-lg leading-relaxed">
+              Distribution by design, digital and physical — unified workspace for campaigns, client deliverables, documents, and analytics.
+            </p>
 
             <div className="flex items-center gap-4 pt-2">
               <PatchAvatar user={currentUser} size="lg" showStatus />
@@ -174,7 +179,7 @@ export const DashboardView: React.FC = () => {
               </span>
             </div>
             <div className="p-4 rounded-2xl bg-[#F5F5F7] border border-[#E5E5E7]">
-              <span className="micro-label text-[#6E6E73] block">Lab Blockers</span>
+              <span className="micro-label text-[#6E6E73] block">Active Blockers</span>
               <span className="text-3xl font-semibold text-black mt-1 block font-mono">
                 {String(blockedCount).padStart(2, '0')}
               </span>
@@ -359,10 +364,10 @@ export const DashboardView: React.FC = () => {
 
           <div className="pt-4 border-t border-[#E5E5E7] flex gap-3">
             <button
-              onClick={() => setActiveTab('meetings')}
+              onClick={() => setActiveTab('clients')}
               className="flex-1 py-2.5 rounded-full border border-[#E5E5E7] hover:border-black bg-white text-black text-xs font-medium transition-all cursor-pointer text-center"
             >
-              Open Meetings
+              Open Clients
             </button>
             <button
               onClick={() => setActiveTab('calendar')}
@@ -378,9 +383,9 @@ export const DashboardView: React.FC = () => {
           <div>
             <div className="flex items-center justify-between pb-4 border-b border-[#E5E5E7] mb-4">
               <div>
-                <span className="micro-label text-[#6E6E73] block">Operator Roster</span>
+                <span className="micro-label text-[#6E6E73] block">Client Account</span>
                 <h2 className="text-lg font-serif font-semibold text-black mt-0.5">
-                  Team Pulse ({users.length})
+                  Client Pulse ({users.length})
                 </h2>
               </div>
               <button

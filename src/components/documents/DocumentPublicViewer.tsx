@@ -1212,7 +1212,7 @@ export const DocumentPublicViewer: React.FC<DocumentPublicViewerProps> = ({ toke
           <div className="flex items-center gap-3">
             <span className="hidden sm:inline text-neutral-500">Shortcuts: ← → / Space / F</span>
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span className="text-neutral-300">Protected by UVL Documents</span>
+            <span className="text-neutral-300">Protected by DaaS.media Documents</span>
           </div>
         </div>
       </footer>

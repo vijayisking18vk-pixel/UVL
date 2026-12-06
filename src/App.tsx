@@ -5,23 +5,20 @@ import { Header } from './components/layout/Header';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { TasksView } from './components/tasks/TasksView';
 import { CalendarView } from './components/calendar/CalendarView';
-import { MeetingsView } from './components/meetings/MeetingsView';
 import { NotesView } from './components/notes/NotesView';
 import { FilesView } from './components/files/FilesView';
 import { ChatView } from './components/chat/ChatView';
 import { CheckinsView } from './components/checkins/CheckinsView';
 import { ExpenseView } from './components/expenses/ExpenseView';
 import { InvestorView } from './components/investors/InvestorView';
-import { HackathonsView } from './components/hackathons/HackathonsView';
 import { AgentView } from './components/agent/AgentView';
-import { DocumentsView } from './components/documents/DocumentsView';
-import { CampaignsView } from './components/campaigns/CampaignsView';
 import { PlaygroundView } from './components/playground/PlaygroundView';
 import { DocumentPublicViewer } from './components/documents/DocumentPublicViewer';
 import { CampaignClickRedirect } from './components/campaigns/CampaignClickRedirect';
 import { QuickCaptureModal } from './components/common/QuickCaptureModal';
 import { CommandPalette } from './components/common/CommandPalette';
 import { AccessControlModal } from './components/access/AccessControlModal';
+import { DaasFourPointStar } from './components/common/BrandPatchBadge';
 
 const AppContent: React.FC = () => {
   const {
@@ -103,18 +100,15 @@ const AppContent: React.FC = () => {
     switch (activeTab) {
       case 'dashboard':
         return <DashboardView />;
-      case 'documents':
-        return <DocumentsView />;
-      case 'campaigns':
-        return <CampaignsView />;
+      case 'clients':
+      case 'investors':
+        return <InvestorView />;
       case 'playground':
         return <PlaygroundView />;
       case 'tasks':
         return <TasksView />;
       case 'calendar':
         return <CalendarView />;
-      case 'meetings':
-        return <MeetingsView />;
       case 'notes':
         return <NotesView />;
       case 'files':
@@ -126,10 +120,6 @@ const AppContent: React.FC = () => {
         return <CheckinsView />;
       case 'expenses':
         return <ExpenseView />;
-      case 'investors':
-        return <InvestorView />;
-      case 'hackathons':
-        return <HackathonsView />;
       case 'agent':
         return <AgentView />;
       default:
@@ -138,31 +128,32 @@ const AppContent: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#FFFFFF] text-[#000000] flex flex-col selection:bg-[#E5E5E7] selection:text-[#000000]">
-      {/* Top Apple Minimalist Header */}
+    <div className="min-h-screen bg-[#f5f3ef] text-[#111111] flex flex-col selection:bg-[#ff86be] selection:text-[#111111]">
+      {/* Top DaaS.media HQ Press + Paper Header */}
       <Header />
 
-      {/* Quiet Status Pill Strip */}
-      <div className="bg-[#F5F5F7] border-b border-[#E5E5E7] py-2 px-4 select-none">
-        <div className="max-w-[1200px] mx-auto flex items-center justify-between text-[11px] text-[#6E6E73]">
+      {/* Quiet Editorial Status Pill Strip */}
+      <div className="bg-[#f2f1ed] border-b border-[#1d1c1924] py-2 px-4 select-none">
+        <div className="max-w-[1200px] mx-auto flex items-center justify-between text-[11px] font-mono text-[#686861]">
           <div className="flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
-            <span className="font-medium text-black">Unfounded Venture Lab</span>
-            <span className="text-[#D1D1D6]">•</span>
-            <span>Direct Autonomy Engine</span>
+            <DaasFourPointStar size={11} className="text-[#ff86be]" />
+            <span className="font-semibold text-[#111111]">DaaS.media HQ</span>
+            <span className="text-[#1d1c1924]">•</span>
+            <span>Distribution by Design</span>
           </div>
-          <div className="hidden md:flex items-center gap-6 font-medium">
-            <span>5 Verified Operators</span>
-            <span className="text-[#D1D1D6]">•</span>
-            <span>Roster: Vijayrajkumar / Saai / Harish / Subanesh / Vinayak</span>
+          <div className="hidden md:flex items-center gap-4 font-medium">
+            <span className="text-[#111111]">Client: Vijayrajkumar</span>
+            <span className="text-[#1d1c1924]">•</span>
+            <span>Digital, Physical & Connected</span>
           </div>
-          <div className="flex items-center gap-2 text-[11px] text-[#6E6E73]">
+          <div className="flex items-center gap-2 text-[11px] text-[#111111] font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#ff86be] inline-block" />
             <span>Active</span>
           </div>
         </div>
       </div>
 
-      {/* Main Apple Content Viewport (max-w ~1200px, centered, generous negative space; expanded for Playground) */}
+      {/* Main Editorial Content Viewport */}
       <main className={`flex-1 w-full mx-auto editorial-reveal ${
         activeTab === 'playground'
           ? 'max-w-[1600px] px-3 sm:px-6 py-6 pb-28 md:pb-12'
@@ -176,21 +167,23 @@ const AppContent: React.FC = () => {
       <CommandPalette />
       <AccessControlModal />
 
-      {/* Apple Minimalist Footer */}
-      <footer className="border-t border-[#E5E5E7] bg-[#FFFFFF] py-6 px-4 text-xs text-[#6E6E73]">
+      {/* DaaS.media Press-Rule Footer */}
+      <footer className="border-t border-[#1d1c1924] bg-[#111111] text-[#b0b0aa] py-6 px-4 text-xs">
         <div className="max-w-[1200px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <span className="w-1.5 h-1.5 rounded-full bg-black inline-block" />
-            <span className="font-medium text-black">
-              Unfounded Venture Lab
+            <DaasFourPointStar size={12} className="text-[#ff86be]" />
+            <span className="daas-wordmark font-bold text-[#f5f3ef]">
+              daas<span className="text-[#ff86be] font-medium">.media</span> HQ
             </span>
-            <span className="text-[#D1D1D6]">•</span>
-            <span className="meta-number text-[11px] text-[#6E6E73]">Autonomous Team Command Center</span>
+            <span className="text-white/25">•</span>
+            <span className="font-mono text-[11px] uppercase tracking-wider text-[#b0b0aa]">
+              Built for distribution • Client: Vijayrajkumar
+            </span>
           </div>
 
-          <div className="flex items-center gap-4 text-[#6E6E73]">
-            <span>Shortcuts: <kbd className="border border-[#E5E5E7] rounded-md px-1.5 py-0.5 bg-[#F5F5F7] text-black meta-number text-[10px]">⌘K / Ctrl+K</kbd> Search</span>
-            <span><kbd className="border border-[#E5E5E7] rounded-md px-1.5 py-0.5 bg-[#F5F5F7] text-black meta-number text-[10px]">⌘⇧N</kbd> Capture</span>
+          <div className="flex items-center gap-4 text-[#b0b0aa]">
+            <span>Shortcuts: <kbd className="border border-white/20 rounded-md px-1.5 py-0.5 bg-white/10 text-[#f5f3ef] font-mono text-[10px]">⌘K / Ctrl+K</kbd> Search</span>
+            <span><kbd className="border border-white/20 rounded-md px-1.5 py-0.5 bg-white/10 text-[#f5f3ef] font-mono text-[10px]">⌘⇧N</kbd> Capture</span>
           </div>
         </div>
       </footer>

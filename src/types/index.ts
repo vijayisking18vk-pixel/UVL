@@ -206,6 +206,9 @@ export interface WorkspaceConfig {
   soundEnabled: boolean;
   pixelFontActive: boolean;
   dashboardWidgets: string[];
+  revenueTarget?: number;
+  revenueTargetLabel?: string;
+  revenueTargetDetails?: string;
 }
 
 // ==========================================
@@ -283,6 +286,12 @@ export type InvestorStage =
   | 'passed';
 
 export type InvestorRoundType =
+  | 'Monthly Retainer'
+  | 'Pilot Project'
+  | 'One-Time Campaign'
+  | 'Production & Shoot'
+  | 'Web & Systems'
+  | 'Custom Scope'
   | 'Pre-Seed'
   | 'Seed'
   | 'Series A'
@@ -346,7 +355,7 @@ export interface AgentActionStep {
   id: string;
   stepNumber: number;
   title: string;
-  targetModule: 'tasks' | 'calendar' | 'notes' | 'files' | 'chat' | 'investors' | 'expenses';
+  targetModule: 'tasks' | 'calendar' | 'notes' | 'files' | 'chat' | 'clients' | 'investors' | 'expenses';
   actionType: string;
   details: Record<string, any>;
   reasoning: string;
@@ -405,7 +414,7 @@ export interface AgentConfig {
 
 export interface AgentExecutedAction {
   id: string;
-  module: 'tasks' | 'calendar' | 'notes' | 'chat' | 'investors' | 'expenses';
+  module: 'tasks' | 'calendar' | 'notes' | 'chat' | 'clients' | 'investors' | 'expenses';
   action: string;
   summary: string;
 }
@@ -550,6 +559,31 @@ export interface UVLDocumentPageEvent {
   updatedAt: string;
 }
 
+export type ScannerFilterPreset =
+  | 'original'
+  | 'magic_color'
+  | 'color_1'
+  | 'bw'
+  | 'bw2'
+  | 'grayscale'
+  | 'high_contrast'
+  | 'eco'
+  | 'vintage';
+
+export type ScannerMode = 'document' | 'id_card' | 'book' | 'photo' | 'qr' | 'ocr';
+
+export interface ScannerPoint {
+  x: number; // normalized 0..1
+  y: number; // normalized 0..1
+}
+
+export interface SavedSignaturePreset {
+  id: string;
+  name: string;
+  dataUrl: string;
+  createdAt: string;
+}
+
 export interface UVLDocument {
   id: string;
   workspaceId: string;
@@ -563,6 +597,8 @@ export interface UVLDocument {
   fileType: string;
   storagePath: string;
   thumbnailUrl?: string;
+  ocrText?: string;
+  sourceMode?: 'upload' | 'scanner';
   isArchived: boolean;
   createdBy: string;
   createdAt: string;
@@ -649,6 +685,66 @@ export interface UVLCampaign {
   updatedAt: string;
 }
 
+export interface LinkCountryRedirect {
+  country: string; // ISO 2-letter e.g. 'IN', 'US', 'GB'
+  countryName?: string;
+  url: string;
+}
+
+export interface LinkDeviceRedirects {
+  ios?: string;
+  android?: string;
+  desktop?: string;
+  macos?: string;
+  windows?: string;
+  linux?: string;
+}
+
+export interface LinkRotatorVariant {
+  id: string;
+  label: string;
+  url: string;
+  weight: number;
+}
+
+export interface LinkRotatorConfig {
+  enabled: boolean;
+  mode: 'weighted' | 'sequential';
+  whatsappNumber?: string;
+  whatsappMessage?: string;
+  variants: LinkRotatorVariant[];
+}
+
+export interface LinkUtmParams {
+  source?: string;
+  medium?: string;
+  campaign?: string;
+  term?: string;
+  content?: string;
+}
+
+export interface LinkRetargetingPixels {
+  metaPixelId?: string;
+  googleAdsId?: string;
+  ga4MeasurementId?: string;
+  tiktokPixelId?: string;
+  linkedinPartnerId?: string;
+  twitterPixelId?: string;
+}
+
+export interface LinkSocialPreview {
+  title?: string;
+  description?: string;
+  imageUrl?: string;
+}
+
+export interface LinkQrConfig {
+  fgColor?: string;
+  bgColor?: string;
+  logoDataUrl?: string;
+  style?: 'square' | 'dots';
+}
+
 export interface UVLTrackingLink {
   id: string;
   campaignId: string;
@@ -661,6 +757,22 @@ export interface UVLTrackingLink {
   isActive: boolean;
   expiresAt?: string;
   qrCodeDataUrl?: string;
+  customDomain?: string;
+  folder?: string;
+  tags?: string[];
+  deviceRedirects?: LinkDeviceRedirects;
+  countryRedirects?: LinkCountryRedirect[];
+  rotatorRules?: LinkRotatorConfig;
+  utmParams?: LinkUtmParams;
+  retargetingPixels?: LinkRetargetingPixels;
+  passwordProtected?: boolean;
+  passwordHash?: string;
+  maxClicks?: number;
+  expiredRedirectUrl?: string;
+  cloakingEnabled?: boolean;
+  socialPreview?: LinkSocialPreview;
+  webhookUrl?: string;
+  qrConfig?: LinkQrConfig;
   auditHistory: { timestamp: string; modifiedBy: string; change: string }[];
   createdAt: string;
 }
@@ -679,6 +791,13 @@ export interface UVLClickEvent {
   platform?: string;
   referrer?: string;
   coarseGeo?: string;
+  country?: string;
+  city?: string;
+  deviceType?: 'desktop' | 'mobile' | 'tablet';
+  rotatorVariantId?: string;
+  rotatorVariantLabel?: string;
+  redirectTargetUrl?: string;
+  triggeredWebhook?: boolean;
   isSuspectedBot: boolean;
 }
 

@@ -43,25 +43,23 @@ import {
 } from 'lucide-react';
 
 const PIPELINE_STAGES: { id: InvestorStage; label: string; description: string }[] = [
-  { id: 'contacted', label: 'Contacted', description: 'Initial outreach & warm intro' },
-  { id: 'meeting_scheduled', label: 'Meeting Set', description: 'Partner call or screening scheduled' },
-  { id: 'pitched', label: 'Pitched', description: 'Formal deck presented to partnership' },
-  { id: 'due_diligence', label: 'Due Diligence', description: 'Data room & technical audit active' },
-  { id: 'term_sheet', label: 'Term Sheet', description: 'Negotiating economics & governance' },
-  { id: 'committed', label: 'Committed', description: 'Allocation locked & wires pending' },
-  { id: 'closed', label: 'Closed / Passed', description: 'Completed or archived leads' }
+  { id: 'contacted', label: 'Lead / Inquiry', description: 'Initial outreach & inbound client brief' },
+  { id: 'meeting_scheduled', label: 'Discovery Call', description: 'Intro call & scope alignment set' },
+  { id: 'pitched', label: 'Proposal Sent', description: 'Creative brief, pricing & deck shared' },
+  { id: 'due_diligence', label: 'Scope Review', description: 'Deliverables, KPIs & timeline review' },
+  { id: 'term_sheet', label: 'Contracting', description: 'SOW, SLA & billing approval' },
+  { id: 'committed', label: 'Active Client', description: 'Retainer live & production active' },
+  { id: 'closed', label: 'Completed / Paused', description: 'Completed campaigns or archived clients' }
 ];
 
-const ROUND_TYPES: InvestorRoundType[] = [
-  'Pre-Seed',
-  'Seed',
-  'Series A',
-  'Series B',
-  'SAFE',
-  'Convertible Note'
+const ENGAGEMENT_TYPES: InvestorRoundType[] = [
+  'Monthly Retainer',
+  'Pilot Project',
+  'One-Time Campaign',
+  'Production & Shoot',
+  'Web & Systems',
+  'Custom Scope'
 ];
-
-const TARGET_RAISE = 15000000; // ₹1.5 Cr (₹1,50,00,000) target raise
 
 export const InvestorView: React.FC = () => {
   const {
@@ -75,14 +73,23 @@ export const InvestorView: React.FC = () => {
     deleteInvestorDocument,
     updateInvestorRemarks,
     scheduleInvestorFollowUp,
+    workspaceConfig,
+    updateWorkspaceConfig,
     currentUser,
     users
   } = useWorkspace();
 
+  const targetRevenue = Number(workspaceConfig.revenueTarget) || 0;
+  const targetRevenueLabel = workspaceConfig.revenueTargetLabel || '';
+  const targetRevenueDetails = workspaceConfig.revenueTargetDetails || '';
+
   // Search & Stage Filter
   const [searchTerm, setSearchTerm] = useState('');
   const [viewMode, setViewMode] = useState<'kanban' | 'table'>('kanban');
-  const [selectedInvestor, setSelectedInvestor] = useState<Investor | null>(investors[0] || null);
+  const [selectedInvestorState, setSelectedInvestor] = useState<Investor | null>(investors[0] || null);
+  const selectedInvestor = selectedInvestorState
+    ? (investors.find(i => i.id === selectedInvestorState.id) || selectedInvestorState)
+    : (investors[0] || null);
 
   // Modals
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -90,6 +97,10 @@ export const InvestorView: React.FC = () => {
   const [isLogInteractionOpen, setIsLogInteractionOpen] = useState(false);
   const [isUploadDocOpen, setIsUploadDocOpen] = useState(false);
   const [isScheduleFollowUpOpen, setIsScheduleFollowUpOpen] = useState(false);
+  const [isTargetModalOpen, setIsTargetModalOpen] = useState(false);
+  const [targetAmountInput, setTargetAmountInput] = useState('');
+  const [targetLabelInput, setTargetLabelInput] = useState('');
+  const [targetDetailsInput, setTargetDetailsInput] = useState('');
 
   // Form State: Edit Investor
   const [editName, setEditName] = useState('');
@@ -99,9 +110,9 @@ export const InvestorView: React.FC = () => {
   const [editWebsite, setEditWebsite] = useState('');
   const [editRelationshipOwnerId, setEditRelationshipOwnerId] = useState(currentUser.id);
   const [editStage, setEditStage] = useState<InvestorStage>('contacted');
-  const [editDealSize, setEditDealSize] = useState('2500000');
-  const [editValuation, setEditValuation] = useState('50000000');
-  const [editRoundType, setEditRoundType] = useState<InvestorRoundType>('Seed');
+  const [editDealSize, setEditDealSize] = useState('150000');
+  const [editValuation, setEditValuation] = useState('');
+  const [editRoundType, setEditRoundType] = useState<InvestorRoundType>('Monthly Retainer');
   const [editTargetCloseDate, setEditTargetCloseDate] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editRemarks, setEditRemarks] = useState('');
@@ -110,7 +121,7 @@ export const InvestorView: React.FC = () => {
   const [isEditingRemarksInline, setIsEditingRemarksInline] = useState(false);
   const [inlineRemarksText, setInlineRemarksText] = useState('');
 
-  // Form State: Add Investor
+  // Form State: Add Client
   const [name, setName] = useState('');
   const [firm, setFirm] = useState('');
   const [email, setEmail] = useState('');
@@ -118,9 +129,9 @@ export const InvestorView: React.FC = () => {
   const [website, setWebsite] = useState('');
   const [relationshipOwnerId, setRelationshipOwnerId] = useState(currentUser.id);
   const [stage, setStage] = useState<InvestorStage>('contacted');
-  const [dealSize, setDealSize] = useState('2500000');
-  const [valuation, setValuation] = useState('50000000');
-  const [roundType, setRoundType] = useState<InvestorRoundType>('Seed');
+  const [dealSize, setDealSize] = useState('150000');
+  const [valuation, setValuation] = useState('');
+  const [roundType, setRoundType] = useState<InvestorRoundType>('Monthly Retainer');
   const [targetCloseDate, setTargetCloseDate] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -153,7 +164,29 @@ export const InvestorView: React.FC = () => {
     .filter(i => i.stage !== 'closed' && i.stage !== 'passed')
     .reduce((sum, i) => sum + i.dealSize, 0);
 
-  const fundingProgressPercent = Math.min(100, Math.round((totalCommitted / TARGET_RAISE) * 100));
+  const revenueProgressPercent = targetRevenue > 0
+    ? Math.min(100, Math.round((totalCommitted / targetRevenue) * 100))
+    : 0;
+
+  const openTargetModal = () => {
+    sound.click();
+    setTargetAmountInput(targetRevenue > 0 ? String(targetRevenue) : '');
+    setTargetLabelInput(targetRevenueLabel);
+    setTargetDetailsInput(targetRevenueDetails);
+    setIsTargetModalOpen(true);
+  };
+
+  const handleSaveTargetSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedAmount = Math.max(0, parseFloat(targetAmountInput) || 0);
+    updateWorkspaceConfig({
+      revenueTarget: parsedAmount,
+      revenueTargetLabel: targetLabelInput.trim(),
+      revenueTargetDetails: targetDetailsInput.trim()
+    });
+    sound.patchStamp();
+    setIsTargetModalOpen(false);
+  };
 
   const filteredInvestors = investors.filter(inv => {
     if (searchTerm.trim()) {
@@ -167,11 +200,11 @@ export const InvestorView: React.FC = () => {
     return true;
   });
 
-  // Handle Add Investor
+  // Handle Add Client
   const handleAddInvestorSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !firm.trim()) {
-      alert('Please enter investor name and firm.');
+      alert('Please enter client name and brand/company.');
       return;
     }
 
@@ -183,7 +216,7 @@ export const InvestorView: React.FC = () => {
       website: website.trim() || undefined,
       relationshipOwnerId,
       stage,
-      dealSize: parseFloat(dealSize) || 250000,
+      dealSize: parseFloat(dealSize) || 150000,
       valuation: valuation ? parseFloat(valuation) : undefined,
       roundType,
       targetCloseDate: targetCloseDate || undefined,
@@ -223,11 +256,11 @@ export const InvestorView: React.FC = () => {
     setIsEditOpen(true);
   };
 
-  // Handle Edit Investor Submit
+  // Handle Edit Client Submit
   const handleEditInvestorSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedInvestor || !editName.trim() || !editFirm.trim()) {
-      alert('Please enter investor name and firm.');
+      alert('Please enter client name and brand/company.');
       return;
     }
 
@@ -267,9 +300,9 @@ export const InvestorView: React.FC = () => {
     setIsEditingRemarksInline(false);
   };
 
-  // Handle Delete Investor
+  // Handle Delete Client
   const handleDeleteInvestor = (investorId: string) => {
-    if (!confirm('Are you sure you want to delete this investor lead from the pipeline?')) return;
+    if (!confirm('Are you sure you want to delete this client from the pipeline?')) return;
     sound.click();
     deleteInvestor(investorId);
     if (selectedInvestor?.id === investorId) {
@@ -329,7 +362,7 @@ export const InvestorView: React.FC = () => {
     if (docMode === 'file' && docFile) {
       setIsUploadingDoc(true);
       try {
-        const uploadPath = `investors/${Date.now()}-${docFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+        const uploadPath = `clients/${Date.now()}-${docFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
         const { url } = await uploadToStorage(docFile, uploadPath, docFile.type);
         finalUrl = url;
       } catch (err) {
@@ -342,7 +375,7 @@ export const InvestorView: React.FC = () => {
 
     const versionNum = (selectedInvestor.documents?.length || 0) + 1;
     await addInvestorDocument(selectedInvestor.id, {
-      name: docName.trim() || (docMode === 'file' ? docFile?.name : 'External Cloud Resource') || 'Investor Document',
+      name: docName.trim() || (docMode === 'file' ? docFile?.name : 'External Cloud Resource') || 'Client Document',
       url: finalUrl,
       type: docMode === 'link' ? 'link' : docType,
       version: versionNum,
@@ -375,30 +408,30 @@ export const InvestorView: React.FC = () => {
   return (
     <div className="space-y-10 pb-16">
       {/* Top Header */}
-      <section className="border-b border-[#E5E5E7] pb-8">
+      <section className="border-b border-[#1d1c19]/14 pb-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div>
-            <div className="text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-2.5 flex items-center gap-2">
-              <span>Capitalization</span>
+            <div className="text-xs font-medium text-[#6e6b64] uppercase tracking-wider mb-2.5 flex items-center gap-2 font-mono">
+              <span>DaaS.media HQ</span>
               <span>•</span>
-              <span className="text-black font-semibold">Investor Pipeline</span>
+              <span className="text-[#a02965] font-semibold">Client Pipeline</span>
               <span>•</span>
-              <span>Fundraising Telemetry</span>
+              <span>Retainers &amp; Accounts</span>
             </div>
-            <h1 className="font-serif text-3xl sm:text-4xl text-black font-normal tracking-tight">
-              Institutional investor tracking.
+            <h1 className="font-serif text-3xl sm:text-4xl text-[#111111] font-normal tracking-tight">
+              Client accounts &amp; pipeline.
             </h1>
-            <p className="text-[#6E6E73] text-sm sm:text-base mt-2 max-w-xl leading-relaxed">
-              Stage pipeline, term sheets, deal size allocations, communication audit trails, and automatic follow-up tasks.
+            <p className="text-[#6e6b64] text-sm sm:text-base mt-2 max-w-xl leading-relaxed">
+              Onboarding stages, active retainers, creative deliverables, communication trails, and automated follow-up tasks.
             </p>
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
-            <div className="inline-flex p-1 bg-[#F5F5F7] border border-[#E5E5E7] rounded-full text-xs font-medium">
+            <div className="inline-flex p-1 bg-[#eae7e1] border border-[#1d1c19]/14 rounded-full text-xs font-medium">
               <button
                 onClick={() => setViewMode('kanban')}
                 className={`px-4 py-1.5 rounded-full transition-all ${
-                  viewMode === 'kanban' ? 'bg-white text-black shadow-xs font-semibold' : 'text-[#6E6E73] hover:text-black'
+                  viewMode === 'kanban' ? 'bg-white text-[#111111] shadow-xs font-semibold' : 'text-[#6e6b64] hover:text-[#111111]'
                 }`}
               >
                 Kanban
@@ -406,7 +439,7 @@ export const InvestorView: React.FC = () => {
               <button
                 onClick={() => setViewMode('table')}
                 className={`px-4 py-1.5 rounded-full transition-all ${
-                  viewMode === 'table' ? 'bg-white text-black shadow-xs font-semibold' : 'text-[#6E6E73] hover:text-black'
+                  viewMode === 'table' ? 'bg-white text-[#111111] shadow-xs font-semibold' : 'text-[#6e6b64] hover:text-[#111111]'
                 }`}
               >
                 List
@@ -418,63 +451,79 @@ export const InvestorView: React.FC = () => {
                 sound.click();
                 setIsAddOpen(true);
               }}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-black hover:opacity-90 text-white font-medium text-xs tracking-wide transition-all shadow-xs cursor-pointer"
+              className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#111111] hover:bg-[#1e1d1a] text-[#ff86be] font-medium text-xs tracking-wide transition-all shadow-xs cursor-pointer"
             >
               <Plus size={15} />
-              <span>Add Investor Lead</span>
+              <span>Add Client</span>
             </button>
           </div>
         </div>
 
         {/* 4 Metric Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-8">
-          <div className="p-5 rounded-2xl border border-[#E5E5E7] bg-[#F5F5F7] shadow-xs">
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-xs font-medium text-[#6E6E73]">Target Round Size</span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full border border-[#E5E5E7] bg-white text-black font-medium">GOAL</span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-8">
+          <div className="p-5 rounded-2xl border border-[#1d1c19]/14 bg-[#f5f3ef] shadow-xs flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="text-xs font-medium text-[#6e6b64]">Revenue Target</span>
+                <button
+                  type="button"
+                  onClick={openTargetModal}
+                  className="text-[10px] px-2.5 py-0.5 rounded-full border border-[#ff86be]/50 bg-[#ff86be]/20 hover:bg-[#ff86be]/35 text-[#a02965] font-mono font-semibold flex items-center gap-1 transition-all cursor-pointer"
+                >
+                  <Pencil size={10} />
+                  <span>{targetRevenue > 0 ? 'EDIT GOAL' : 'SET GOAL'}</span>
+                </button>
+              </div>
+              <div className="text-2xl lg:text-3xl font-normal text-[#111111] font-serif mt-1">
+                {targetRevenue > 0 ? `₹${targetRevenue.toLocaleString('en-IN')}` : 'Not set'}
+              </div>
+              <span className="text-xs text-[#6e6b64] mt-1 block">
+                {targetRevenueLabel || 'Click SET GOAL to enter your revenue target'}
+              </span>
             </div>
-            <div className="text-2xl lg:text-3xl font-normal text-black font-serif mt-1">
-              ₹{TARGET_RAISE.toLocaleString('en-IN')}
-            </div>
-            <span className="text-xs text-[#6E6E73] mt-1 block">Seed Equity & SAFE</span>
+            {targetRevenueDetails && (
+              <p className="text-[11px] text-[#6e6b64] mt-2 pt-2 border-t border-[#1d1c19]/10 leading-snug">
+                {targetRevenueDetails}
+              </p>
+            )}
           </div>
 
-          <div className="p-5 rounded-2xl border border-[#E5E5E7] bg-[#F5F5F7] shadow-xs">
+          <div className="p-5 rounded-2xl border border-[#1d1c19]/14 bg-[#f5f3ef] shadow-xs">
             <div className="flex items-center justify-between mb-1">
-              <span className="text-xs font-medium text-[#6E6E73]">Committed Capital</span>
-              <span className="text-xs text-emerald-700 font-semibold">{fundingProgressPercent}%</span>
+              <span className="text-xs font-medium text-[#6e6b64]">Active Retainers / Closed</span>
+              <span className="text-xs text-[#a02965] font-semibold font-mono">{revenueProgressPercent}%</span>
             </div>
-            <div className="text-2xl lg:text-3xl font-normal text-black font-serif mt-1">
+            <div className="text-2xl lg:text-3xl font-normal text-[#111111] font-serif mt-1">
               ₹{totalCommitted.toLocaleString('en-IN')}
             </div>
             {/* Visual Progress Bar */}
-            <div className="w-full bg-[#E5E5E7] h-1.5 rounded-full mt-2.5 overflow-hidden">
+            <div className="w-full bg-[#1d1c19]/10 h-1.5 rounded-full mt-2.5 overflow-hidden">
               <div
-                className="bg-emerald-600 h-full rounded-full transition-all duration-500"
-                style={{ width: `${fundingProgressPercent}%` }}
+                className="bg-[#ff86be] h-full rounded-full transition-all duration-500"
+                style={{ width: `${revenueProgressPercent}%` }}
               />
             </div>
           </div>
 
-          <div className="p-5 rounded-2xl border border-[#E5E5E7] bg-[#F5F5F7] shadow-xs">
-            <span className="text-xs font-medium text-[#6E6E73] block mb-1">Active Pipeline Value</span>
-            <div className="text-2xl lg:text-3xl font-normal text-black font-serif mt-1">
+          <div className="p-5 rounded-2xl border border-[#1d1c19]/14 bg-[#f5f3ef] shadow-xs">
+            <span className="text-xs font-medium text-[#6e6b64] block mb-1">Active Pipeline Value</span>
+            <div className="text-2xl lg:text-3xl font-normal text-[#111111] font-serif mt-1">
               ₹{totalPipelinePotential.toLocaleString('en-IN')}
             </div>
-            <span className="text-xs text-[#6E6E73] mt-1 block">
-              Across {investors.length} institutions
+            <span className="text-xs text-[#6e6b64] mt-1 block">
+              Across {investors.length} client account{investors.length === 1 ? '' : 's'}
             </span>
           </div>
 
-          <div className="p-5 rounded-2xl border border-[#E5E5E7] bg-[#F5F5F7] shadow-xs">
-            <span className="text-xs font-medium text-[#6E6E73] block mb-1">Conversion Velocity</span>
-            <div className="text-2xl lg:text-3xl font-normal text-black font-serif mt-1 flex items-center gap-2">
+          <div className="p-5 rounded-2xl border border-[#1d1c19]/14 bg-[#f5f3ef] shadow-xs">
+            <span className="text-xs font-medium text-[#6e6b64] block mb-1">Conversion Velocity</span>
+            <div className="text-2xl lg:text-3xl font-normal text-[#111111] font-serif mt-1 flex items-center gap-2">
               <span>{Math.round((investors.filter(i => i.stage === 'term_sheet' || i.stage === 'committed').length / (investors.length || 1)) * 100)}%</span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full border border-emerald-200 bg-emerald-50 text-emerald-800 font-medium">
+              <span className="text-[10px] px-2 py-0.5 rounded-full border border-[#ff86be]/50 bg-[#ff86be]/20 text-[#a02965] font-medium">
                 Active
               </span>
             </div>
-            <span className="text-xs text-[#6E6E73] mt-1 block">Pitched to Term Sheet ratio</span>
+            <span className="text-xs text-[#6e6b64] mt-1 block">Proposal to Active Client ratio</span>
           </div>
         </div>
       </section>
@@ -485,13 +534,13 @@ export const InvestorView: React.FC = () => {
         <div className="lg:col-span-8 space-y-6">
           {/* Search bar */}
           <div className="relative">
-            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#6E6E73]" />
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#6e6b64]" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search investor name, venture firm, notes..."
-              className="w-full bg-[#F5F5F7] border border-[#E5E5E7] focus:border-black focus:bg-white text-black text-xs pl-10 pr-4 py-2.5 rounded-full focus:outline-none transition-all"
+              placeholder="Search client name, brand/company, notes..."
+              className="w-full bg-[#f5f3ef] border border-[#1d1c19]/14 focus:border-[#111111] focus:bg-white text-[#111111] text-xs pl-10 pr-4 py-2.5 rounded-full focus:outline-none transition-all"
             />
           </div>
 
@@ -503,20 +552,20 @@ export const InvestorView: React.FC = () => {
                 const colTotal = stageInvestors.reduce((s, i) => s + i.dealSize, 0);
 
                 return (
-                  <div key={col.id} className="border border-[#E5E5E7] bg-[#F5F5F7] rounded-3xl flex flex-col min-h-[380px] shadow-xs overflow-hidden">
+                  <div key={col.id} className="border border-[#1d1c19]/14 bg-[#f5f3ef] rounded-3xl flex flex-col min-h-[380px] shadow-xs overflow-hidden">
                     {/* Stage Header */}
-                    <div className="p-4 border-b border-[#E5E5E7] bg-[#F5F5F7] flex items-center justify-between">
+                    <div className="p-4 border-b border-[#1d1c19]/14 bg-[#f5f3ef] flex items-center justify-between">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-xs text-black uppercase tracking-wide">{col.label}</span>
-                          <span className="text-[11px] px-2 py-0.5 rounded-full border border-[#E5E5E7] bg-white text-[#6E6E73] font-medium">
+                          <span className="font-semibold text-xs text-[#111111] uppercase tracking-wide">{col.label}</span>
+                          <span className="text-[11px] px-2 py-0.5 rounded-full border border-[#1d1c19]/14 bg-white text-[#6e6b64] font-medium">
                             {stageInvestors.length}
                           </span>
                         </div>
-                        <span className="text-[11px] text-[#6E6E73] block mt-1">{col.description}</span>
+                        <span className="text-[11px] text-[#6e6b64] block mt-1">{col.description}</span>
                       </div>
                       {colTotal > 0 && (
-                        <span className="text-xs font-semibold text-black">
+                        <span className="text-xs font-semibold text-[#111111]">
                           ₹{colTotal >= 10000000 ? `${(colTotal / 10000000).toFixed(2)}Cr` : colTotal >= 100000 ? `${(colTotal / 100000).toFixed(1)}L` : `${Math.round(colTotal / 1000)}k`}
                         </span>
                       )}
@@ -525,8 +574,8 @@ export const InvestorView: React.FC = () => {
                     {/* Stage Cards */}
                     <div className="p-3.5 space-y-3 flex-1 overflow-y-auto max-h-[500px]">
                       {stageInvestors.length === 0 ? (
-                        <div className="h-32 border border-dashed border-[#E5E5E7] rounded-2xl flex items-center justify-center text-xs text-[#6E6E73] bg-white/40">
-                          No leads in stage
+                        <div className="h-32 border border-dashed border-[#1d1c19]/18 rounded-2xl flex items-center justify-center text-xs text-[#6e6b64] bg-white/40">
+                          No clients in stage
                         </div>
                       ) : (
                         stageInvestors.map(inv => {
@@ -606,16 +655,16 @@ export const InvestorView: React.FC = () => {
             </div>
           ) : (
             /* TABLE LIST VIEW */
-            <div className="border border-[#E5E5E7] bg-white rounded-3xl overflow-hidden shadow-xs">
-              <table className="w-full text-left text-xs">
+            <div className="border border-[#1d1c19]/14 bg-white rounded-3xl overflow-x-auto shadow-xs">
+              <table className="w-full min-w-[680px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#E5E5E7] bg-[#F5F5F7] text-[11px] text-[#6E6E73] uppercase font-semibold">
-                    <th className="py-3.5 px-4">Investor & Firm</th>
+                    <th className="py-3.5 px-4">Client &amp; Brand</th>
                     <th className="py-3.5 px-4">Stage</th>
-                    <th className="py-3.5 px-4">Round</th>
-                    <th className="py-3.5 px-4 text-right">Deal Size</th>
-                    <th className="py-3.5 px-4 text-right">Valuation</th>
-                    <th className="py-3.5 px-4">Owner</th>
+                    <th className="py-3.5 px-4">Engagement</th>
+                    <th className="py-3.5 px-4 text-right">Retainer / Value</th>
+                    <th className="py-3.5 px-4 text-right">Campaign Budget</th>
+                    <th className="py-3.5 px-4">Account Lead</th>
                     <th className="py-3.5 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -664,7 +713,7 @@ export const InvestorView: React.FC = () => {
                                 openEditModal(inv);
                               }}
                               className="p-1.5 rounded-full border border-[#E5E5E7] hover:border-black bg-white text-[#6E6E73] hover:text-black transition-all"
-                              title="Edit Investor Profile"
+                              title="Edit Client Profile"
                             >
                               <Pencil size={12} />
                             </button>
@@ -700,15 +749,15 @@ export const InvestorView: React.FC = () => {
           )}
         </div>
 
-        {/* Right Column: Active Investor Detail Drawer */}
-        <div className="lg:col-span-4 border border-[#E5E5E7] bg-white rounded-3xl p-6 sm:p-7 space-y-6 shadow-xs">
+        {/* Right Column: Active Client Detail Drawer */}
+        <div className="lg:col-span-4 border border-[#1d1c19]/14 bg-white rounded-3xl p-6 sm:p-7 space-y-6 shadow-xs">
           {selectedInvestor ? (
             <>
               {/* Profile Card */}
               <div>
                 <div className="flex items-center justify-between pb-4 border-b border-[#E5E5E7]">
                   <div>
-                    <span className="text-xs font-semibold text-[#6E6E73] uppercase tracking-wider block">Investor Dossier</span>
+                    <span className="text-xs font-semibold text-[#a02965] uppercase tracking-wider block font-mono">Client Dossier</span>
                     <h2 className="font-serif text-2xl font-normal text-black mt-1">{selectedInvestor.name}</h2>
                     <span className="text-xs text-[#6E6E73] font-medium block mt-0.5">{selectedInvestor.firm}</span>
                   </div>
@@ -716,13 +765,13 @@ export const InvestorView: React.FC = () => {
                     <button
                       onClick={() => openEditModal(selectedInvestor)}
                       className="px-3 py-1 rounded-full border border-[#E5E5E7] hover:border-black bg-white text-black text-xs font-medium flex items-center gap-1.5 transition-all shadow-xs"
-                      title="Edit Investor Profile"
+                      title="Edit Client Profile"
                     >
                       <Pencil size={11} />
                       <span>Edit</span>
                     </button>
-                    <span className="text-xs px-3 py-1 rounded-full border border-black bg-black text-white font-medium uppercase">
-                      {selectedInvestor.stage.replace('_', ' ')}
+                    <span className="text-xs px-3 py-1 rounded-full border border-[#111111] bg-[#111111] text-[#ff86be] font-medium uppercase">
+                      {(PIPELINE_STAGES.find(s => s.id === selectedInvestor.stage)?.label || selectedInvestor.stage.replace('_', ' '))}
                     </span>
                   </div>
                 </div>
@@ -754,24 +803,24 @@ export const InvestorView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Deal Terms Grid */}
-              <div className="p-4 rounded-2xl border border-[#E5E5E7] bg-[#F5F5F7] space-y-2.5 text-xs">
+              {/* Client Scope Grid */}
+              <div className="p-4 rounded-2xl border border-[#1d1c19]/14 bg-[#f5f3ef] space-y-2.5 text-xs">
                 <div className="flex justify-between">
-                  <span className="text-[#6E6E73]">Deal Size:</span>
+                  <span className="text-[#6e6b64]">Retainer / Value:</span>
                   <span className="text-black font-semibold font-mono">₹{selectedInvestor.dealSize.toLocaleString('en-IN')}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#6E6E73]">Valuation:</span>
+                  <span className="text-[#6e6b64]">Campaign Budget:</span>
                   <span className="text-black font-semibold font-mono">
-                    {selectedInvestor.valuation ? `₹${selectedInvestor.valuation.toLocaleString('en-IN')}` : 'Uncapped / TBD'}
+                    {selectedInvestor.valuation ? `₹${selectedInvestor.valuation.toLocaleString('en-IN')}` : 'Custom / TBD'}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#6E6E73]">Instrument:</span>
+                  <span className="text-[#6e6b64]">Engagement:</span>
                   <span className="text-black font-semibold uppercase">{selectedInvestor.roundType}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#6E6E73]">Relationship Lead:</span>
+                  <span className="text-[#6e6b64]">Account Lead:</span>
                   <span className="text-black font-medium">
                     {users.find(u => u.id === selectedInvestor.relationshipOwnerId)?.name || 'Vijayrajkumar'}
                   </span>
@@ -788,7 +837,7 @@ export const InvestorView: React.FC = () => {
               <div className="p-4 rounded-2xl border border-[#E5E5E7] bg-[#F5F5F7] space-y-3 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-xs uppercase tracking-wider text-black flex items-center gap-1.5">
-                    <FileText size={13} className="text-[#6E6E73]" /> Remarks & Strategy
+                    <FileText size={13} className="text-[#6E6E73]" /> Client Brief &amp; Remarks
                   </span>
                   {!isEditingRemarksInline ? (
                     <button
@@ -839,7 +888,7 @@ export const InvestorView: React.FC = () => {
                     ) : (
                       <p className="text-[#8E8E93] italic text-xs flex items-center gap-1.5">
                         <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
-                        <span>No remarks logged yet. Click to add partner feedback, terms, or strategic notes...</span>
+                        <span>No brief notes logged yet. Click to add client feedback, deliverables, or retainer notes...</span>
                       </p>
                     )}
                   </div>
@@ -850,7 +899,7 @@ export const InvestorView: React.FC = () => {
                       rows={3}
                       value={inlineRemarksText}
                       onChange={e => setInlineRemarksText(e.target.value)}
-                      placeholder="Enter partner remarks, feedback on valuation, syndicate terms, check size commitment..."
+                      placeholder="Enter client remarks, campaign feedback, scope terms, or retainer notes..."
                       className="w-full bg-white border border-black rounded-xl p-3 text-xs text-black focus:outline-none focus:ring-1 focus:ring-black leading-relaxed resize-none"
                     />
                     <div className="flex items-center justify-between text-[10px] text-[#6E6E73]">
@@ -876,26 +925,26 @@ export const InvestorView: React.FC = () => {
                   className="px-4 py-2 rounded-full border border-[#E5E5E7] hover:bg-[#F5F5F7] text-black text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow-xs"
                 >
                   <MessageSquare size={13} />
-                  <span>Log Meeting</span>
+                  <span>Log Touchpoint</span>
                 </button>
                 <button
                   onClick={() => {
                     sound.click();
                     setIsScheduleFollowUpOpen(true);
                   }}
-                  className="px-4 py-2 rounded-full bg-black hover:opacity-90 text-white font-medium text-xs flex items-center justify-center gap-1.5 transition-all shadow-xs"
+                  className="px-4 py-2 rounded-full bg-[#111111] hover:bg-[#1e1d1a] text-[#ff86be] font-medium text-xs flex items-center justify-center gap-1.5 transition-all shadow-xs"
                 >
                   <Calendar size={13} />
                   <span>Schedule Task</span>
                 </button>
               </div>
 
-              {/* Documents & Vault Attachments (Attach at any time) */}
+              {/* Deliverables & Vault Attachments */}
               <div className="space-y-3 pt-4 border-t border-[#E5E5E7]">
                 <div className="flex items-center justify-between">
                   <span className="text-xs uppercase font-semibold text-black tracking-wider flex items-center gap-1.5">
                     <FileText size={13} className="text-black" />
-                    <span>Dossier Vault ({selectedInvestor.documents?.length || 0})</span>
+                    <span>Deliverable Vault ({selectedInvestor.documents?.length || 0})</span>
                   </span>
                   <button
                     onClick={() => {
@@ -903,7 +952,7 @@ export const InvestorView: React.FC = () => {
                       setIsUploadDocOpen(true);
                     }}
                     className="px-2.5 py-1 rounded-full border border-[#E5E5E7] hover:border-black bg-white text-xs font-medium text-black flex items-center gap-1 transition-all shadow-xs cursor-pointer"
-                    title="Attach file or external cloud link at any time"
+                    title="Attach brief, contract, or asset link"
                   >
                     <Plus size={12} />
                     <span>Attach File / Link</span>
@@ -919,8 +968,8 @@ export const InvestorView: React.FC = () => {
                       }}
                       className="p-4 border border-dashed border-[#E5E5E7] hover:border-black rounded-2xl text-center text-xs text-[#6E6E73] bg-[#F5F5F7] hover:bg-white cursor-pointer transition-all space-y-1"
                     >
-                      <p className="font-medium text-black">No pitch decks or term sheets attached yet.</p>
-                      <p className="text-[11px] text-[#6E6E73]">+ Click here to attach documents or cloud links at any time</p>
+                      <p className="font-medium text-black">No briefs, SOWs, or deliverables attached yet.</p>
+                      <p className="text-[11px] text-[#6E6E73]">+ Click here to attach briefs, contracts, or cloud links</p>
                     </div>
                   ) : (
                     selectedInvestor.documents.map(doc => (
@@ -996,21 +1045,21 @@ export const InvestorView: React.FC = () => {
             </>
           ) : (
             <div className="py-20 text-center text-[#6E6E73] text-xs">
-              Select an investor to inspect deal terms, interactions, and documents.
+              Select a client to inspect engagement terms, touchpoints, and deliverables.
             </div>
           )}
         </div>
       </div>
 
-      {/* ADD INVESTOR MODAL */}
+      {/* ADD CLIENT MODAL */}
       {isAddOpen && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white text-black border border-[#E5E5E7] rounded-3xl max-w-lg w-full p-6 sm:p-8 space-y-6 max-h-[90vh] overflow-y-auto shadow-2xl">
             <div className="flex items-center justify-between pb-4 border-b border-[#E5E5E7]">
               <div>
-                <span className="text-xs font-semibold text-[#6E6E73] uppercase tracking-wider">New Institutional Lead</span>
+                <span className="text-xs font-semibold text-[#a02965] uppercase tracking-wider font-mono">New Client Account</span>
                 <h3 className="font-serif text-xl sm:text-2xl font-normal text-black">
-                  Onboard Investor Lead
+                  Onboard Client
                 </h3>
               </div>
               <button
@@ -1024,24 +1073,24 @@ export const InvestorView: React.FC = () => {
             <form onSubmit={handleAddInvestorSubmit} className="space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Investor Contact Name *</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Client Contact Name *</label>
                   <input
                     type="text"
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Elena Rostova"
+                    placeholder="e.g. Vijayrajkumar"
                     className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Venture Firm / Angel *</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Brand / Company *</label>
                   <input
                     type="text"
                     required
                     value={firm}
                     onChange={(e) => setFirm(e.target.value)}
-                    placeholder="e.g. Apex Frontier Capital"
+                    placeholder="e.g. Acme Studio"
                     className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all"
                   />
                 </div>
@@ -1054,7 +1103,7 @@ export const InvestorView: React.FC = () => {
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="partner@firm.vc"
+                    placeholder="client@company.com"
                     className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all"
                   />
                 </div>
@@ -1064,7 +1113,7 @@ export const InvestorView: React.FC = () => {
                     type="text"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+1 (555) 000-0000"
+                    placeholder="+91 98000 00000"
                     className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all"
                   />
                 </div>
@@ -1085,24 +1134,24 @@ export const InvestorView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Target Ticket (₹ INR) *</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Retainer / Value (₹ INR) *</label>
                   <input
                     type="number"
                     value={dealSize}
                     onChange={(e) => setDealSize(e.target.value)}
-                    placeholder="2500000"
+                    placeholder="150000"
                     className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white font-mono transition-all"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Round Structure</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Engagement Type</label>
                   <select
                     value={roundType}
                     onChange={(e) => setRoundType(e.target.value as InvestorRoundType)}
                     className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all"
                   >
-                    {ROUND_TYPES.map(r => (
+                    {ENGAGEMENT_TYPES.map(r => (
                       <option key={r} value={r}>{r}</option>
                     ))}
                   </select>
@@ -1111,18 +1160,18 @@ export const InvestorView: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Target Valuation (₹ INR)</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Campaign Budget (₹ INR)</label>
                   <input
                     type="number"
                     value={valuation}
                     onChange={(e) => setValuation(e.target.value)}
-                    placeholder="50000000"
+                    placeholder="500000"
                     className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white font-mono transition-all"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Relationship Lead</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Account Lead</label>
                   <select
                     value={relationshipOwnerId}
                     onChange={(e) => setRelationshipOwnerId(e.target.value)}
@@ -1136,12 +1185,12 @@ export const InvestorView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Initial Notes & Thesis</label>
+                <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Initial Brief &amp; Scope Notes</label>
                 <textarea
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Thesis match, sector focus, check size criteria..."
+                  placeholder="Campaign goals, channels, deliverables, timeline expectations..."
                   className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all resize-none"
                 />
               </div>
@@ -1156,9 +1205,9 @@ export const InvestorView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-full bg-black hover:opacity-90 text-white font-medium text-xs shadow-xs transition-all"
+                  className="px-5 py-2 rounded-full bg-[#111111] hover:bg-[#1e1d1a] text-[#ff86be] font-medium text-xs shadow-xs transition-all"
                 >
-                  Enroll Investor
+                  Enroll Client
                 </button>
               </div>
             </form>
@@ -1166,13 +1215,13 @@ export const InvestorView: React.FC = () => {
         </div>
       )}
 
-      {/* LOG INTERACTION MODAL */}
+      {/* LOG CLIENT TOUCHPOINT MODAL */}
       {isLogInteractionOpen && selectedInvestor && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white text-black border border-[#E5E5E7] rounded-3xl max-w-md w-full p-6 sm:p-8 space-y-5 text-xs shadow-2xl">
             <div className="flex items-center justify-between pb-4 border-b border-[#E5E5E7]">
               <div>
-                <span className="text-xs font-semibold text-[#6E6E73] uppercase tracking-wider">Log Meeting</span>
+                <span className="text-xs font-semibold text-[#a02965] uppercase tracking-wider font-mono">Log Touchpoint</span>
                 <h3 className="font-serif text-xl font-normal text-black mt-0.5">
                   {selectedInvestor.name}
                 </h3>
@@ -1194,11 +1243,11 @@ export const InvestorView: React.FC = () => {
                     onChange={(e) => setInteractionType(e.target.value as any)}
                     className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all"
                   >
-                    <option value="Video Call">Video Call</option>
+                    <option value="Video Call">Discovery / Video Call</option>
                     <option value="Email">Email</option>
-                    <option value="In-Person">In-Person</option>
-                    <option value="Pitch">Formal Pitch</option>
-                    <option value="Due Diligence">Due Diligence Review</option>
+                    <option value="In-Person">In-Person / Shoot</option>
+                    <option value="Pitch">Proposal Walkthrough</option>
+                    <option value="Due Diligence">Scope / Campaign Review</option>
                   </select>
                 </div>
 
@@ -1215,13 +1264,13 @@ export const InvestorView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Discussion Summary & Action Points</label>
+                <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Discussion Summary &amp; Action Points</label>
                 <textarea
                   rows={4}
                   required
                   value={interactionSummary}
                   onChange={(e) => setInteractionSummary(e.target.value)}
-                  placeholder="Key questions asked, valuation response, next steps promised..."
+                  placeholder="Client feedback, deliverable approvals, creative direction, next steps..."
                   className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all resize-none leading-relaxed"
                 />
               </div>
@@ -1246,13 +1295,13 @@ export const InvestorView: React.FC = () => {
         </div>
       )}
 
-      {/* EDIT INVESTOR PROFILE MODAL */}
+      {/* EDIT CLIENT PROFILE MODAL */}
       {isEditOpen && selectedInvestor && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white text-black border border-[#E5E5E7] rounded-3xl max-w-lg w-full p-6 sm:p-8 space-y-5 max-h-[90vh] overflow-y-auto shadow-2xl">
             <div className="flex items-center justify-between pb-4 border-b border-[#E5E5E7]">
               <div>
-                <span className="text-xs font-semibold text-[#6E6E73] uppercase tracking-wider">Edit Investor Profile</span>
+                <span className="text-xs font-semibold text-[#a02965] uppercase tracking-wider font-mono">Edit Client Profile</span>
                 <h3 className="font-serif text-2xl font-normal text-black mt-0.5">
                   {selectedInvestor.name} ({selectedInvestor.firm})
                 </h3>
@@ -1268,7 +1317,7 @@ export const InvestorView: React.FC = () => {
             <form onSubmit={handleEditInvestorSubmit} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Investor / Partner Name *</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Client Contact Name *</label>
                   <input
                     type="text"
                     required
@@ -1279,7 +1328,7 @@ export const InvestorView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Firm / Syndicate *</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Brand / Company *</label>
                   <input
                     type="text"
                     required
@@ -1337,13 +1386,13 @@ export const InvestorView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Round Structure</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Engagement Type</label>
                   <select
                     value={editRoundType}
                     onChange={(e) => setEditRoundType(e.target.value as InvestorRoundType)}
                     className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all"
                   >
-                    {ROUND_TYPES.map(r => (
+                    {ENGAGEMENT_TYPES.map(r => (
                       <option key={r} value={r}>{r}</option>
                     ))}
                   </select>
@@ -1352,7 +1401,7 @@ export const InvestorView: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Deal Size Allocation (₹ INR)</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Retainer / Value (₹ INR)</label>
                   <input
                     type="number"
                     value={editDealSize}
@@ -1362,12 +1411,12 @@ export const InvestorView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Pre-Money Valuation (₹ INR)</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Campaign Budget (₹ INR)</label>
                   <input
                     type="number"
                     value={editValuation}
                     onChange={(e) => setEditValuation(e.target.value)}
-                    placeholder="Uncapped / TBD"
+                    placeholder="Custom / TBD"
                     className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white font-mono transition-all"
                   />
                 </div>
@@ -1375,7 +1424,7 @@ export const InvestorView: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Relationship Lead</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Account Lead</label>
                   <select
                     value={editRelationshipOwnerId}
                     onChange={(e) => setEditRelationshipOwnerId(e.target.value)}
@@ -1399,12 +1448,12 @@ export const InvestorView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Remarks & Strategic Notes</label>
+                <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Client Brief &amp; Scope Notes</label>
                 <textarea
                   rows={3}
                   value={editRemarks}
                   onChange={(e) => setEditRemarks(e.target.value)}
-                  placeholder="Strategic notes, partner feedback, syndicate terms, allocation requirements..."
+                  placeholder="Client feedback, deliverable schedule, scope boundaries, billing requirements..."
                   className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all resize-none leading-relaxed"
                 />
               </div>
@@ -1416,7 +1465,7 @@ export const InvestorView: React.FC = () => {
                   className="px-3.5 py-2 rounded-full border border-red-200 text-red-600 hover:bg-red-50 text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer"
                 >
                   <Trash2 size={13} />
-                  <span>Delete Lead</span>
+                  <span>Delete Client</span>
                 </button>
 
                 <div className="flex items-center gap-2.5">
@@ -1493,14 +1542,14 @@ export const InvestorView: React.FC = () => {
                   required
                   value={docName}
                   onChange={(e) => setDocName(e.target.value)}
-                  placeholder="e.g. UVL_PitchDeck_Q3_Seed.pdf"
+                  placeholder="e.g. DaaS_Client_Scope_Brief_2026.pdf"
                   className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all"
                 />
               </div>
 
               {docMode === 'file' ? (
                 <div>
-                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Select File (PDF, Pitch Deck, Spreadsheet, NDA)</label>
+                  <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Select File (PDF, Brief, SOW, Asset Deck)</label>
                   <input
                     ref={docFileInputRef}
                     type="file"
@@ -1545,7 +1594,7 @@ export const InvestorView: React.FC = () => {
                       className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl pl-9 pr-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all font-mono"
                     />
                   </div>
-                  <span className="text-[11px] text-[#6E6E73] block mt-1">DocSend, Google Drive, Notion, Figma, Pitch Deck link</span>
+                  <span className="text-[11px] text-[#6E6E73] block mt-1">Notion, Google Drive, Figma, Frame.io, or brief link</span>
                 </div>
               )}
 
@@ -1607,13 +1656,13 @@ export const InvestorView: React.FC = () => {
                   rows={3}
                   value={followUpNote}
                   onChange={(e) => setFollowUpNote(e.target.value)}
-                  placeholder={`Send revised pro-forma cap table to ${selectedInvestor.name} (${selectedInvestor.firm})`}
+                  placeholder={`Send revised scope & creative deck to ${selectedInvestor.name} (${selectedInvestor.firm})`}
                   className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all resize-none leading-relaxed"
                 />
               </div>
 
-              <div className="p-3.5 rounded-2xl border border-[#E5E5E7] bg-[#F5F5F7] text-xs text-[#6E6E73] leading-relaxed">
-                ⚡ This automatically creates a high-priority task in the **Tasks Kanban** assigned to the relationship owner.
+              <div className="p-3.5 rounded-2xl border border-[#1d1c19]/14 bg-[#f5f3ef] text-xs text-[#6e6b64] leading-relaxed">
+                ⚡ This automatically creates a high-priority task in the **Tasks Kanban** assigned to the account lead.
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#E5E5E7]">
@@ -1626,9 +1675,83 @@ export const InvestorView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-full bg-black hover:opacity-90 text-white font-medium text-xs shadow-xs transition-all"
+                  className="px-5 py-2 rounded-full bg-[#111111] hover:bg-[#1e1d1a] text-[#ff86be] font-medium text-xs shadow-xs transition-all"
                 >
                   Schedule & Create Task
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* SET REVENUE TARGET MODAL */}
+      {isTargetModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white text-black border border-[#E5E5E7] rounded-3xl max-w-md w-full p-6 sm:p-8 space-y-5 text-xs shadow-2xl">
+            <div className="flex items-center justify-between pb-4 border-b border-[#E5E5E7]">
+              <div>
+                <span className="text-xs font-semibold text-[#a02965] uppercase tracking-wider font-mono">CEO Goal Configuration</span>
+                <h3 className="font-serif text-xl font-normal text-black mt-0.5">
+                  Set Revenue Target &amp; Details
+                </h3>
+              </div>
+              <button
+                onClick={() => setIsTargetModalOpen(false)}
+                className="text-[#6E6E73] hover:text-black transition-colors p-1.5 rounded-full hover:bg-[#F5F5F7] cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTargetSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Target Revenue (₹ INR) *</label>
+                <input
+                  type="number"
+                  min="0"
+                  required
+                  value={targetAmountInput}
+                  onChange={(e) => setTargetAmountInput(e.target.value)}
+                  placeholder="Enter your revenue target amount"
+                  className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2.5 text-xs text-black focus:outline-none focus:border-black focus:bg-white font-mono transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Target Scope / Period Label</label>
+                <input
+                  type="text"
+                  value={targetLabelInput}
+                  onChange={(e) => setTargetLabelInput(e.target.value)}
+                  placeholder="e.g. Q1 2027 Monthly Retainer Target"
+                  className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2.5 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#6E6E73] uppercase tracking-wider mb-1.5">Target Details &amp; Breakdown</label>
+                <textarea
+                  rows={3}
+                  value={targetDetailsInput}
+                  onChange={(e) => setTargetDetailsInput(e.target.value)}
+                  placeholder="Add client targets, retainer breakdown, production milestones, or notes..."
+                  className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2.5 text-xs text-black focus:outline-none focus:border-black focus:bg-white transition-all resize-none leading-relaxed"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#E5E5E7]">
+                <button
+                  type="button"
+                  onClick={() => setIsTargetModalOpen(false)}
+                  className="px-4 py-2 rounded-full border border-[#E5E5E7] hover:bg-[#F5F5F7] text-black text-xs font-medium transition-all"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-full bg-[#111111] hover:bg-[#1e1d1a] text-[#ff86be] font-medium text-xs shadow-xs transition-all"
+                >
+                  Save Target
                 </button>
               </div>
             </form>
@@ -1638,3 +1761,5 @@ export const InvestorView: React.FC = () => {
     </div>
   );
 };
+
+export const ClientsView = InvestorView;

@@ -366,7 +366,7 @@ export const ExpenseView: React.FC = () => {
         </div>
 
         {/* 4-Card Financial Metric Grid */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-8">
           {/* Card 1: Total Inflow (Earnings) */}
           <div className="p-5 rounded-2xl bg-[#F5F5F7] border border-[#E5E5E7] relative overflow-hidden">
             <div className="flex items-center justify-between mb-1">

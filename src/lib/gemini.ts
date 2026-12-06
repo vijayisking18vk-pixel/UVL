@@ -3,7 +3,12 @@
  * Securely orchestrates Generative AI calls using VITE_GEMINI_API_KEY.
  */
 
-const API_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
+const _geminiEnv: any = (typeof import.meta !== 'undefined' && (import.meta as any).env)
+  ? (import.meta as any).env
+  : (typeof process !== 'undefined' && process.env)
+    ? process.env
+    : {};
+const API_KEY = _geminiEnv.VITE_GEMINI_API_KEY || '';
 
 export interface GeminiResponse {
   text: string;

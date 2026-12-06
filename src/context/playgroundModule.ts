@@ -1,5 +1,10 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
+import {
+  loadPlaygroundFromDb,
+  savePlaygroundSnapshotToDb,
+  isTableAvailable
+} from '../lib/supabaseDb';
 import {
   PlaygroundStartup,
   PlaygroundWorkflow,
@@ -9,12 +14,15 @@ import {
   WorkflowStatus
 } from '../types';
 import { sound } from '../utils/sound';
+import { ensureCleanDaasWorkspaceEpoch } from '../lib/workspaceReset';
 
 const STORAGE_KEY_STARTUPS = 'UVL_PLAYGROUND_STARTUPS_V1';
 const STORAGE_KEY_WORKFLOWS = 'UVL_PLAYGROUND_WORKFLOWS_V1';
 const STORAGE_KEY_EDGES = 'UVL_PLAYGROUND_EDGES_V1';
 
 export function usePlaygroundModule(currentUserId: string = 'u-1') {
+  ensureCleanDaasWorkspaceEpoch();
+
   // 1. Core State with resilient LocalStorage Hydration
   const [startups, setStartups] = useState<PlaygroundStartup[]>(() => {
     try {
@@ -84,74 +92,74 @@ export function usePlaygroundModule(currentUserId: string = 'u-1') {
     return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
 
-  // 4. Initial Supabase Cloud Sync & Remote Hydration
-  useEffect(() => {
-    let mounted = true;
+  // 4. Initial Supabase Cloud Sync, Remote Hydration & Realtime Subscription
+  const syncPlaygroundFromCloud = useCallback(async () => {
+    try {
+      const snapshot = await loadPlaygroundFromDb();
+      if (!snapshot) return;
 
-    async function syncRemotePlayground() {
-      try {
-        const { data: cloudNotes } = await supabase
-          .from('notes')
-          .select('*')
-          .eq('type', 'uvl_playground_state')
-          .maybeSingle();
+      const hasCloudData =
+        snapshot.startups.length > 0 ||
+        snapshot.workflows.length > 0 ||
+        snapshot.edges.length > 0;
 
-        if (mounted && cloudNotes?.content) {
-          try {
-            const parsed = JSON.parse(cloudNotes.content);
-            if (parsed) {
-              if (Array.isArray(parsed.startups) && parsed.startups.length > 0 && startups.length === 0) {
-                setStartups(parsed.startups);
-              }
-              if (Array.isArray(parsed.workflows) && parsed.workflows.length > 0 && workflows.length === 0) {
-                setWorkflows(parsed.workflows);
-              }
-              if (Array.isArray(parsed.edges) && parsed.edges.length > 0 && edges.length === 0) {
-                setEdges(parsed.edges);
-              }
-            }
-          } catch {}
-        }
-      } catch (err) {
-        console.warn('Playground cloud sync note:', err);
+      if (hasCloudData) {
+        setStartups(snapshot.startups);
+        setWorkflows(snapshot.workflows);
+        setEdges(snapshot.edges);
       }
+    } catch (err) {
+      console.warn('Playground cloud sync note:', err);
     }
-
-    syncRemotePlayground();
-    return () => {
-      mounted = false;
-    };
   }, []);
 
-  // Helper to persist snapshot to cloud notes
+  useEffect(() => {
+    syncPlaygroundFromCloud();
+
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    let active = true;
+
+    (async () => {
+      const hasNorm = await isTableAvailable('playground_startups');
+      if (!active) return;
+
+      const ch = supabase.channel('daas-playground-live');
+      if (hasNorm) {
+        ch.on('postgres_changes', { event: '*', schema: 'public', table: 'playground_startups' }, () => syncPlaygroundFromCloud())
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'playground_workflows' }, () => syncPlaygroundFromCloud())
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'playground_edges' }, () => syncPlaygroundFromCloud());
+      } else {
+        ch.on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, () => syncPlaygroundFromCloud());
+      }
+      channel = ch.subscribe();
+    })();
+
+    return () => {
+      active = false;
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [syncPlaygroundFromCloud]);
+
+  // Helper to persist snapshot to Supabase (normalized tables when available, else notes fallback)
   const saveCloudSnapshot = useCallback(
     async (
       currentStartups: PlaygroundStartup[],
       currentWorkflows: PlaygroundWorkflow[],
       currentEdges: PlaygroundEdge[]
     ) => {
-      try {
-        await supabase.from('notes').upsert({
-          id: 'note_uvl_playground_state',
-          title: 'uvl_playground_state',
-          content: JSON.stringify({
-            startups: currentStartups,
-            workflows: currentWorkflows,
-            edges: currentEdges,
-            updatedAt: new Date().toISOString()
-          }),
-          author_id: currentUserId || 'u-1',
-          type: 'uvl_playground_state',
-          tags: ['uvl_playground_state'],
-          is_pinned: false,
-          updated_at: new Date().toISOString()
-        });
-      } catch (err) {
-        console.warn('Cloud playground persistence fallback:', err);
-      }
+      await savePlaygroundSnapshotToDb(
+        currentStartups,
+        currentWorkflows,
+        currentEdges,
+        currentUserId || 'u-1'
+      );
     },
     [currentUserId]
   );
+
+  const dragSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestStateRef = useRef({ startups, workflows, edges });
+  latestStateRef.current = { startups, workflows, edges };
 
   // ----------------------------------------------------
   // STARTUP ACTIONS
@@ -478,8 +486,14 @@ export function usePlaygroundModule(currentUserId: string = 'u-1') {
       } else {
         setWorkflows(prev => prev.map(w => (w.id === id ? { ...w, x: clampedX, y: clampedY } : w)));
       }
+
+      if (dragSyncTimerRef.current) clearTimeout(dragSyncTimerRef.current);
+      dragSyncTimerRef.current = setTimeout(() => {
+        const snap = latestStateRef.current;
+        saveCloudSnapshot(snap.startups, snap.workflows, snap.edges);
+      }, 350);
     },
-    []
+    [saveCloudSnapshot]
   );
 
   // ----------------------------------------------------

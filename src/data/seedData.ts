@@ -5,76 +5,16 @@ export const initialUsers: User[] = [
     id: 'u-1',
     name: 'Vijayrajkumar',
     handle: '@vijayrajkumar',
-    role: 'Chief Operating Officer',
+    role: 'Chief Executive Officer',
     avatarUrl: '/avatars/vijayrajkumar.png',
     avatarEmblem: 'crosshair',
-    avatarBg: '#1C2128',
-    avatarStitch: '#A1A1AA',
-    callsign: 'COO',
+    avatarBg: '#111111',
+    avatarStitch: '#ff86be',
+    callsign: 'CEO',
     pin: '1001',
     status: 'active',
     statusMessage: '',
     lastActive: 'Just now'
-  },
-  {
-    id: 'u-2',
-    name: 'Saai',
-    handle: '@saai',
-    role: 'Chief Marketing Officer',
-    avatarUrl: '/avatars/saai.jpg',
-    avatarEmblem: 'chip',
-    avatarBg: '#182229',
-    avatarStitch: '#4EC5D4',
-    callsign: 'CMO',
-    pin: '1002',
-    status: 'active',
-    statusMessage: '',
-    lastActive: '5m ago'
-  },
-  {
-    id: 'u-3',
-    name: 'Harish',
-    handle: '@harish',
-    role: 'Chief Product Officer',
-    avatarUrl: '/avatars/harish.png',
-    avatarEmblem: 'radar',
-    avatarBg: '#211C28',
-    avatarStitch: '#9D7BFF',
-    callsign: 'CPO',
-    pin: '1003',
-    status: 'active',
-    statusMessage: '',
-    lastActive: '12m ago'
-  },
-  {
-    id: 'u-4',
-    name: 'Subanesh',
-    handle: '@subanesh',
-    role: 'Chief Executive Officer',
-    avatarUrl: '/avatars/subanesh.png',
-    avatarEmblem: 'bolt',
-    avatarBg: '#17241C',
-    avatarStitch: '#5EBA7D',
-    callsign: 'CEO',
-    pin: '1004',
-    status: 'active',
-    statusMessage: '',
-    lastActive: '25m ago'
-  },
-  {
-    id: 'u-5',
-    name: 'Vinayak',
-    handle: '@vinayak',
-    role: 'Chief Financial Officer',
-    avatarUrl: '/avatars/vinayak.png',
-    avatarEmblem: 'dagger',
-    avatarBg: '#291818',
-    avatarStitch: '#E05A47',
-    callsign: 'CFO',
-    pin: '1005',
-    status: 'active',
-    statusMessage: '',
-    lastActive: '40m ago'
   }
 ];
 
@@ -94,14 +34,14 @@ export const initialChannels: ChatChannel[] = [
   {
     id: 'ch-general',
     name: 'general',
-    description: 'Main team communications and tactical channel',
+    description: 'DaaS.media HQ executive operations and distribution channel',
     isPrivate: false,
     isDm: false
   },
   {
     id: 'ch-agent-reports',
     name: 'agent-reports',
-    description: 'Autonomous AI task executor logs, audits, and periodic reports',
+    description: 'DaaS AI execution logs, campaign audits, and periodic reports',
     isPrivate: false,
     isDm: false
   }
@@ -112,13 +52,16 @@ export const initialMessages: ChatMessage[] = [];
 export const initialCheckins: Checkin[] = [];
 
 export const initialWorkspaceConfig: WorkspaceConfig = {
-  workspaceName: 'Unfounded Venture Lab',
-  inviteCode: 'UVL-ALPHA-7702-SEC',
-  secretKey: 'uvl_sec_9934f8e71b2a90021c7d82b4',
+  workspaceName: 'DaaS.media HQ',
+  inviteCode: 'DAAS-HQ-2026',
+  secretKey: 'daas_hq_sec_7741a2b9c8d0e3f4',
   restrictedMode: true,
   soundEnabled: true,
-  pixelFontActive: true,
-  dashboardWidgets: ['tasks', 'calendar', 'notes', 'mentions', 'pulse']
+  pixelFontActive: false,
+  dashboardWidgets: ['tasks', 'calendar', 'notes', 'mentions', 'pulse'],
+  revenueTarget: 0,
+  revenueTargetLabel: '',
+  revenueTargetDetails: ''
 };
 
 export const initialExpenses: import('../types').Expense[] = [];
@@ -132,8 +75,8 @@ export const initialAgentLogs: import('../types').AgentActivityLog[] = [];
 export const initialAgentReports: import('../types').AgentReport[] = [];
 
 export const initialAgentConfig: import('../types').AgentConfig = {
-  name: 'Unfoundy',
-  callsign: 'UNFOUNDY-AI',
+  name: 'DaaS AI',
+  callsign: 'DAAS-AI',
   autonomousMode: true,
   requireApprovalForSensitive: false,
   announcementsChannelId: 'ch-agent-reports',
@@ -144,19 +87,18 @@ export const initialAgentChatMessages: import('../types').AgentChatMessage[] = [
   {
     id: 'msg-agent-init',
     sender: 'assistant',
-    text: `Hello, I'm **Unfoundy**, the autonomous AI execution engine for Unfounded Venture Lab.
+    text: `Hello **Vijayrajkumar**, I'm **DaaS AI**, the autonomous execution engine for **DaaS.media HQ**.
 
-I operate with **full direct authority** across all UVL enclaves — **zero admin approval required**.
+I operate with **full direct authority** across your distribution workspace — zero approval bottlenecks.
 
 Give me any directive and I will execute it directly:
-- **Tasks**: *"Create a task to review motor telemetry with urgent priority"*
-- **Calendar**: *"Schedule investor sync tomorrow at 3 PM"*
-- **Treasury**: *"Record expense of ₹15,000 for AWS cloud"* or *"Log earning of ₹5,00,000 from client Alpha Corp"*
-- **Notes & Wiki**: *"Write a note on Delaware compliance"*
+- **Tasks**: *"Create a task to audit Meta & Google ad creatives with urgent priority"*
+- **Calendar**: *"Schedule campaign review tomorrow at 3 PM"*
+- **Money Tracker**: *"Record expense of ₹15,000 for Meta ad spend"* or *"Log earning of ₹2,50,000 from campaign retainer"*
+- **Notes & Wiki**: *"Write a briefing note on Chennai distribution launch"*
 - **Intelligence**: *"What is our treasury balance and sprint status?"*
 
-How can I assist you right now?`,
+How can I help drive your distribution goals right now?`,
     timestamp: 'Online'
   }
 ];
-

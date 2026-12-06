@@ -1,36 +1,52 @@
 /* ==============================================================================
-   DESIGN SYSTEM: MINIMALIST APPLE-INSPIRED DESIGN SYSTEM
-   Color System:
-     --color-background: #FFFFFF;      Primary background - pure white
-     --color-text-primary: #000000;    Primary text - pure black
-     --color-text-secondary: #6E6E73;  Muted gray for secondary text/labels (Apple-style)
-     --color-border: #E5E5E7;          Ultra-light hairline borders/dividers
-     --color-accent: #000000;          Buttons/CTAs - black, no bright colors
-     --color-surface: #F5F5F7;         Subtle off-white for cards/panels (Apple's signature gray)
-     --color-surface-hover: #EBEBED;
+   DESIGN SYSTEM: DAAS.MEDIA BRAND GUIDELINES (PRESS + PAPER + PINK HYBRID)
+   Verified tokens from www.daas.media:
+     --daas-press: #0b0a09         Dark Press surface (header, ink bands, CTAs)
+     --daas-ink: #111111           Primary dark ink
+     --daas-ink-soft: #33322d      Secondary dark ink
+     --daas-paper: #f5f3ef         Warm editorial parchment surface
+     --daas-paper-2: #f2f1ed       Alternating warm paper surface
+     --daas-pink: #ff86be          Signature DaaS.media accent pink
+     --daas-pink-hover: #ffafd3    Accent hover pink
+     --daas-pink-ink: #a02965      Accessible deep pink on light paper
+     --daas-muted: #686861         Muted warm gray text on paper
+     --daas-rule: #1d1c1924        Crisp structural hairline divider
+     --daas-sky: #015186           Editorial slate blue
    Typography:
-     Headlines: Playfair Display serif (large, light-to-medium weight)
-     Body & UI: SF Pro / Inter / Helvetica Neue (clean neutral sans-serif)
-     Monospace: JetBrains Mono
-   Spacing & Radius:
-     Consistent 8px base grid (8/16/24/32/48/64)
-     Apple subtle radiuses (rounded-2xl / rounded-xl / rounded-full)
+     Headlines / Wordmark: Manrope (800 display) & Source Serif 4 (editorial headings)
+     Body & UI: DM Sans / Helvetica Neue / Arial
+     Monospace Eyebrows & Badges: JetBrains Mono
    ============================================================================== */
 
 @import "tailwindcss";
 
 :root {
-  --color-background: #FFFFFF;
-  --color-text-primary: #000000;
-  --color-text-secondary: #6E6E73;
-  --color-border: #E5E5E7;
-  --color-accent: #000000;
-  --color-surface: #F5F5F7;
-  --color-surface-hover: #EBEBED;
+  --daas-press: #0b0a09;
+  --daas-ink: #111111;
+  --daas-ink-soft: #33322d;
+  --daas-paper: #f5f3ef;
+  --daas-paper-2: #f2f1ed;
+  --daas-pink: #ff86be;
+  --daas-pink-hover: #ffafd3;
+  --daas-pink-ink: #a02965;
+  --daas-muted: #686861;
+  --daas-rule: rgba(29, 28, 25, 0.14);
+  --daas-sky: #015186;
 
-  --font-headline: 'Playfair Display', Georgia, Cambria, 'Times New Roman', serif;
-  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  --color-background: #f5f3ef;
+  --color-text-primary: #111111;
+  --color-text-secondary: #686861;
+  --color-border: rgba(29, 28, 25, 0.14);
+  --color-accent: #ff86be;
+  --color-surface: #ffffff;
+  --color-surface-hover: #eae6de;
+
+  --font-headline: 'Source Serif 4', 'Manrope', Georgia, serif;
+  --font-display: 'Manrope', 'DM Sans', Arial, sans-serif;
+  --font-body: 'DM Sans', -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, "SF Mono", Menlo, monospace;
+
+  --ease-press: cubic-bezier(.22, 1, .36, 1);
 }
 
 /* Base Body & Layout */
@@ -38,13 +54,13 @@ html {
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
   scroll-behavior: smooth;
-  background-color: var(--color-background);
+  background-color: var(--daas-paper);
 }
 
 body {
-  background-color: var(--color-background);
-  color: var(--color-text-primary);
-  font-family: var(--font-body) !important;
+  background-color: var(--daas-paper);
+  color: var(--daas-ink);
+  font-family: var(--font-body);
   font-weight: 400;
   line-height: 1.55;
   letter-spacing: -0.011em;
@@ -54,12 +70,27 @@ body {
   touch-action: manipulation;
 }
 
-/* HEADLINES & TITLES: Playfair Display Serif strictly */
-h1, h2, h3, h4, h5, h6, .headline, .headline-display, .headline-section, .font-serif {
+::selection {
+  background: var(--daas-pink);
+  color: var(--daas-ink);
+}
+
+:focus-visible {
+  outline: 3px solid var(--daas-pink);
+  outline-offset: 2px;
+}
+
+/* EDITORIAL HEADINGS: Source Serif 4 + Manrope */
+h1, h2, h3, .headline, .headline-display, .headline-section, .font-serif {
   font-family: var(--font-headline) !important;
   font-weight: 600;
   letter-spacing: -0.02em;
-  color: var(--color-text-primary);
+}
+
+h4, h5, h6 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.018em;
 }
 
 .headline-display {
@@ -76,7 +107,7 @@ h1, h2, h3, h4, h5, h6, .headline, .headline-display, .headline-section, .font-s
   letter-spacing: -0.02em;
 }
 
-/* BODY & LABELS: Clean Neutral Sans-Serif (SF Pro / Inter) */
+/* BODY & LABELS: DM Sans + Mono eyebrows */
 p, span, label, input, textarea, select, button, .body-text {
   font-family: var(--font-body);
 }
@@ -84,18 +115,20 @@ p, span, label, input, textarea, select, button, .body-text {
 .body-text {
   font-size: 14px;
   line-height: 1.55;
-  color: var(--color-text-secondary);
+  color: var(--daas-muted);
 }
 
-.micro-label {
+.micro-label,
+.daas-eyebrow {
+  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 500;
-  letter-spacing: 0.01em;
-  color: var(--color-text-secondary);
+  letter-spacing: 0.04em;
+  color: var(--daas-muted);
 }
 
 .meta-number {
-  font-family: var(--font-body) !important;
+  font-family: var(--font-mono) !important;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
 }
@@ -104,7 +137,13 @@ code, pre, .font-mono, .font-code {
   font-family: var(--font-mono) !important;
 }
 
-/* AVATAR PHOTOS & IMAGES: Original uploaded color preserved completely */
+.daas-wordmark {
+  font-family: var(--font-display) !important;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+}
+
+/* AVATAR PHOTOS & IMAGES */
 img,
 .avatar-photo,
 .avatar-img {
@@ -112,12 +151,24 @@ img,
   image-rendering: auto;
 }
 
-/* APPLE COMPONENTS & SURFACES */
+/* DAAS.MEDIA SURFACES & CARDS */
+.daas-press {
+  background-color: var(--daas-ink);
+  color: var(--daas-paper);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.daas-paper-band {
+  background-color: var(--daas-paper-2);
+  color: var(--daas-ink);
+  border: 1px solid var(--daas-rule);
+}
+
 .apple-card {
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background-color: var(--daas-paper-2);
+  border: 1px solid var(--daas-rule);
   border-radius: 20px;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: all 0.2s var(--ease-press);
 }
 
 .apple-card-hover:hover {
@@ -127,52 +178,54 @@ img,
 
 .apple-card-white {
   background-color: #FFFFFF;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--daas-rule);
   border-radius: 20px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  box-shadow: 0 1px 3px rgba(17, 17, 17, 0.04);
 }
 
 .apple-pill {
-  border-radius: 9999px;
+  border-radius: 40px;
   font-size: 12px;
   font-weight: 500;
   padding: 4px 12px;
-  transition: all 0.2s ease;
+  transition: all 0.2s var(--ease-press);
 }
 
-.apple-button-primary {
-  background-color: #000000;
-  color: #FFFFFF;
-  border-radius: 9999px;
-  font-weight: 500;
+.apple-button-primary,
+.daas-cta {
+  background-color: var(--daas-pink);
+  color: var(--daas-ink);
+  border-radius: 40px;
+  font-weight: 600;
   padding: 8px 18px;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: all 0.2s var(--ease-press);
 }
 
-.apple-button-primary:hover {
-  background-color: #262626;
+.apple-button-primary:hover,
+.daas-cta:hover {
+  background-color: var(--daas-pink-hover);
 }
 
 .apple-button-secondary {
-  background-color: var(--color-surface);
-  color: var(--color-text-primary);
-  border: 1px solid var(--color-border);
-  border-radius: 9999px;
+  background-color: var(--daas-paper-2);
+  color: var(--daas-ink);
+  border: 1px solid var(--daas-rule);
+  border-radius: 40px;
   font-weight: 500;
   padding: 8px 18px;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: all 0.2s var(--ease-press);
 }
 
 .apple-button-secondary:hover {
-  background-color: var(--color-surface-hover);
-  border-color: #D1D1D6;
+  background-color: #eae6de;
+  border-color: var(--daas-ink);
 }
 
 .apple-input {
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background-color: var(--daas-paper);
+  border: 1px solid var(--daas-rule);
   border-radius: 12px;
-  color: var(--color-text-primary);
+  color: var(--daas-ink);
   padding: 10px 14px;
   font-size: 14px;
   transition: all 0.2s ease;
@@ -181,28 +234,45 @@ img,
 
 .apple-input:focus {
   background-color: #FFFFFF;
-  border-color: #000000;
-  box-shadow: 0 0 0 1px #000000;
+  border-color: var(--daas-ink);
+  box-shadow: 0 0 0 2px var(--daas-pink);
 }
 
-/* Hairline borders */
+/* Hairline borders matching daas.media structural rules */
 .hairline-b {
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--daas-rule);
 }
 .hairline-t {
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--daas-rule);
 }
 .hairline-r {
-  border-right: 1px solid var(--color-border);
+  border-right: 1px solid var(--daas-rule);
 }
 .hairline-l {
-  border-left: 1px solid var(--color-border);
+  border-left: 1px solid var(--daas-rule);
 }
 .hairline-all {
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--daas-rule);
 }
 
-/* Entrance moment on page load */
+/* Warm parchment & ink palette harmonization for existing neutral utility tokens */
+.bg-\[\#F5F5F7\] {
+  background-color: var(--daas-paper-2);
+}
+
+.bg-\[\#EBEBED\] {
+  background-color: #e7e4dc;
+}
+
+.border-\[\#E5E5E7\] {
+  border-color: var(--daas-rule);
+}
+
+.text-\[\#6E6E73\] {
+  color: var(--daas-muted);
+}
+
+/* Entrance moment */
 @keyframes appleReveal {
   from {
     opacity: 0;
@@ -215,10 +285,10 @@ img,
 }
 
 .editorial-reveal {
-  animation: appleReveal 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: appleReveal 0.3s var(--ease-press) forwards;
 }
 
-/* Apple Minimalist Scrollbar */
+/* Minimal Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -229,80 +299,15 @@ img,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #D1D1D6;
+  background: rgba(29, 28, 25, 0.22);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #A1A1A6;
+  background: var(--daas-pink);
 }
 
-/* REMAP LEGACY DARK MONOCHROME UTILITY CLASSES TO APPLE MINIMAL LIGHT SYSTEM */
-.bg-\[\#000000\],
-.bg-black {
-  background-color: var(--color-background) !important;
-  color: var(--color-text-primary) !important;
-}
-
-.bg-white\/5,
-.bg-white\/10,
-.bg-white\/\[0\.02\],
-.bg-\[\#111111\],
-.bg-\[\#1A1A1A\],
-.bg-\[\#0D0D0D\],
-.bg-\[\#0C0E11\],
-.bg-\[\#0B0C0E\],
-.bg-\[\#202020\],
-.bg-\[\#222222\],
-.bg-\[\#242424\],
-.bg-\[\#2A2A2A\],
-.bg-\[\#181B20\] {
-  background-color: var(--color-surface) !important;
-  color: var(--color-text-primary) !important;
-}
-
-.border-white\/30,
-.border-white\/20,
-.border-white\/10,
-.border-white\/5,
-.border-white,
-.border-\[\#333333\],
-.border-\[\#262626\],
-.border-\[\#252B35\],
-.border-\[\#242930\],
-.border-\[\#2D333F\] {
-  border-color: var(--color-border) !important;
-}
-
-.text-\[\#FFFFFF\],
-.text-white {
-  color: var(--color-text-primary) !important;
-}
-
-.text-white\/90,
-.text-white\/80 {
-  color: var(--color-text-primary) !important;
-}
-
-.text-white\/70,
-.text-white\/60,
-.text-white\/50,
-.text-white\/40,
-.text-white\/30,
-.text-\[\#A1A1AA\] {
-  color: var(--color-text-secondary) !important;
-}
-
-.bg-\[\#A1A1AA\] {
-  background-color: #000000 !important;
-  color: #FFFFFF !important;
-}
-
-.border-\[\#A1A1AA\] {
-  border-color: #000000 !important;
-}
-
-/* Subtle Apple Corner Rounding */
+/* Subtle Corner Rounding */
 button, select {
   border-radius: 12px;
 }
@@ -310,8 +315,8 @@ button, select {
 /* Modals & Dialogs */
 .apple-modal {
   background-color: #FFFFFF !important;
-  color: #000000 !important;
-  border: 1px solid var(--color-border) !important;
+  color: var(--daas-ink) !important;
+  border: 1px solid var(--daas-rule) !important;
   border-radius: 24px !important;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.08) !important;
+  box-shadow: 0 20px 40px rgba(11, 10, 9, 0.12) !important;
 }

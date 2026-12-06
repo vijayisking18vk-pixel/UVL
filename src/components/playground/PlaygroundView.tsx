@@ -560,7 +560,7 @@ export const PlaygroundView: React.FC = () => {
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Ziggers, Loop Pay, Atlas"
+                  placeholder="e.g. DaaS Distribution, Brand Launch, Pilot"
                   value={newStartupName}
                   onChange={e => setNewStartupName(e.target.value)}
                   className="w-full px-3 py-2 bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl text-xs text-black placeholder:text-[#8E8E93] focus:outline-none focus:border-black focus:bg-white transition-all"

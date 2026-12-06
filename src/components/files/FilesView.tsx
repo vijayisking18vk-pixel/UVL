@@ -64,7 +64,7 @@ export const FilesView: React.FC = () => {
   const vaultAudioChunksRef = useRef<Blob[]>([]);
   const vaultRecordTimerRef = useRef<number | null>(null);
 
-  const defaultFolders = ['Specs', 'Pitch Decks', 'Expenses', 'Investor Relations', 'Voice Memos'];
+  const defaultFolders = ['Specs', 'Client Briefs', 'Expenses', 'Deliverables', 'Voice Memos'];
   const folders = Array.from(new Set([...defaultFolders, ...files.map(f => f.folder)]));
 
   const filteredFiles = files.filter(f => {
@@ -570,27 +570,27 @@ export const FilesView: React.FC = () => {
                 </div>
               ) : previewFile.name.endsWith('.svg') || previewFile.name.includes('Patch') ? (
                 <div className="space-y-4">
-                  <div className="w-64 h-24 mx-auto bg-black rounded-2xl flex items-center justify-center p-2">
+                  <div className="w-64 h-24 mx-auto bg-[#111111] rounded-2xl flex items-center justify-center p-2 border border-[#ff86be]/30">
                     <div className="flex flex-col items-center">
-                      <span className="text-xl font-serif tracking-[0.2em] text-white">
-                        unfounded
+                      <span className="daas-wordmark text-xl text-[#f5f3ef]">
+                        daas<span className="text-[#ff86be]">.media</span>
                       </span>
-                      <span className="text-xs uppercase tracking-[0.3em] text-white/80">
-                        venture lab
+                      <span className="text-[10px] font-mono uppercase tracking-[0.25em] text-[#b0b0aa]">
+                        HQ Brand Mark
                       </span>
                     </div>
                   </div>
                   <p className="text-xs text-[#6E6E73]">
-                    Rendered SVG Vector Mesh: Monochromatic Morale Badge
+                    Rendered SVG Vector Mesh: DaaS.media Press Badge
                   </p>
                 </div>
               ) : previewFile.name.endsWith('.pdf') ? (
                 <div className="space-y-3 text-left w-full p-4 rounded-2xl border border-[#E5E5E7] bg-white">
                   <div className="flex items-center justify-between border-b border-[#E5E5E7] pb-2 text-[#6E6E73] text-xs">
-                    <span className="font-semibold text-black">DOCUMENT ENCLAVE: ENCRYPTED PDF</span>
-                    <span>PAGE 1 OF 18</span>
+                    <span className="font-semibold text-black">DOCUMENT VAULT: PRIVATE PDF</span>
+                    <span>PREVIEW</span>
                   </div>
-                  <p className="text-sm font-semibold text-black">CONFIDENTIAL VENTURE BRIEFING • UNFOUNDED VENTURE LAB</p>
+                  <p className="text-sm font-semibold text-black">CONFIDENTIAL CLIENT BRIEFING • DAAS.MEDIA HQ</p>
                   <p className="text-xs text-[#6E6E73] leading-relaxed">
                     "The autonomous agent cluster has completed formal verification. Tamper sensor response is sub-12ns..."
                   </p>

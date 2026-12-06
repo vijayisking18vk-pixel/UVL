@@ -160,7 +160,7 @@ CREATE INDEX IF NOT EXISTS idx_checkins_user ON public.checkins(user_id);
 -- 11. WORKSPACE CONFIG
 CREATE TABLE IF NOT EXISTS public.workspace_config (
   id TEXT PRIMARY KEY DEFAULT 'default',
-  name TEXT NOT NULL DEFAULT 'Unfounded Venture Lab',
+  name TEXT NOT NULL DEFAULT 'DaaS.media HQ',
   invite_code TEXT NOT NULL,
   sound_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   widget_order TEXT[] NOT NULL DEFAULT '{}',
@@ -194,32 +194,33 @@ BEGIN
 END $$;
 
 -- ==============================================================================
--- SEED INITIAL 5 REAL TEAM MEMBERS
+-- SEED SOLE CLIENT ACCOUNT (VIJAYRAJKUMAR)
 -- ==============================================================================
 INSERT INTO public.users (id, name, handle, role, avatar_url, avatar_emblem, avatar_bg, avatar_stitch, callsign, pin, status, status_message)
 VALUES
-  ('u-1', 'Vijayrajkumar', '@vijayrajkumar', 'member', '/avatars/vijayrajkumar.png', 'crosshair', '#000000', '#FFFFFF', 'VIJAY-01', '1001', 'active', ''),
-  ('u-2', 'Saai', '@saai', 'member', '/avatars/saai.jpg', 'chip', '#000000', '#FFFFFF', 'SAAI-02', '1002', 'active', ''),
-  ('u-3', 'Harish', '@harish', 'member', '/avatars/harish.png', 'radar', '#000000', '#FFFFFF', 'HARISH-03', '1003', 'active', ''),
-  ('u-4', 'Subanesh', '@subanesh', 'member', '/avatars/subanesh.png', 'bolt', '#000000', '#FFFFFF', 'SUBA-04', '1004', 'active', ''),
-  ('u-5', 'Vinayak', '@vinayak', 'member', '/avatars/vinayak.png', 'dagger', '#000000', '#FFFFFF', 'VINA-05', '1005', 'active', '')
+  ('u-1', 'Vijayrajkumar', '@vijayrajkumar', 'Client', '/avatars/vijayrajkumar.png', 'crosshair', '#111111', '#ff86be', 'CLIENT', '1001', 'active', '')
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   handle = EXCLUDED.handle,
+  role = EXCLUDED.role,
   avatar_url = EXCLUDED.avatar_url,
+  avatar_bg = EXCLUDED.avatar_bg,
+  avatar_stitch = EXCLUDED.avatar_stitch,
   callsign = EXCLUDED.callsign,
   pin = EXCLUDED.pin,
   status_message = EXCLUDED.status_message;
 
 -- SEED INITIAL DEFAULT WORKSPACE CONFIG
 INSERT INTO public.workspace_config (id, name, invite_code, sound_enabled, widget_order)
-VALUES ('default', 'Unfounded Venture Lab', 'UVL-OPS-9902', TRUE, ARRAY['tasks', 'calendar', 'pulse', 'scratchpad', 'mentions'])
-ON CONFLICT (id) DO NOTHING;
+VALUES ('default', 'DaaS.media HQ', 'DAAS-HQ-2026', TRUE, ARRAY['tasks', 'calendar', 'notes', 'mentions', 'pulse'])
+ON CONFLICT (id) DO UPDATE SET
+  name = EXCLUDED.name,
+  invite_code = EXCLUDED.invite_code,
+  widget_order = EXCLUDED.widget_order;
 
 -- SEED INITIAL CHANNELS
 INSERT INTO public.chat_channels (id, name, description, type)
 VALUES
-  ('c-1', 'general-command', 'Primary mission briefing and lab dispatch', 'public'),
-  ('c-2', 'deal-flow-scout', 'Venture intelligence, scouting, analysis', 'public'),
-  ('c-3', 'hardware-vault', 'Zero-knowledge circuits and airgapped telemetry', 'public')
+  ('ch-general', 'general', 'DaaS.media HQ client communications and distribution channel', 'public'),
+  ('ch-agent-reports', 'agent-reports', 'DaaS AI execution logs, audits, and campaign reports', 'public')
 ON CONFLICT (id) DO NOTHING;

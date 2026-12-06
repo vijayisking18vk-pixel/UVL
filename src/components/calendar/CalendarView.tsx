@@ -11,7 +11,6 @@ import {
   Clock,
   MapPin,
   CheckSquare,
-  Users,
   Layers,
   X,
   Radio
@@ -63,7 +62,7 @@ export const CalendarView: React.FC = () => {
   const [newEndTime, setNewEndTime] = useState('12:00');
   const [newCategory, setNewCategory] = useState<CalendarLayer>('team');
   const [newProjectId, setNewProjectId] = useState(projects[0]?.id || '');
-  const [newLocation, setNewLocation] = useState('Lab Room 01');
+  const [newLocation, setNewLocation] = useState('DaaS Studio / Call');
   const [newDescription, setNewDescription] = useState('');
 
   const toggleLayer = (layer: CalendarLayer) => {
@@ -200,7 +199,7 @@ export const CalendarView: React.FC = () => {
   const categoryBadges: Record<CalendarLayer, { label: string; color: string; border: string; bg: string }> = {
     team: { label: 'Team Shared', color: '#000000', border: 'border-[#E5E5E7]', bg: 'bg-[#F5F5F7]' },
     personal: { label: 'Personal Schedule', color: '#6E6E73', border: 'border-[#E5E5E7]', bg: 'bg-[#F5F5F7]' },
-    meeting: { label: 'Meeting', color: '#000000', border: 'border-[#E5E5E7]', bg: 'bg-[#F5F5F7]' },
+    meeting: { label: 'Client / Team Sync', color: '#000000', border: 'border-[#E5E5E7]', bg: 'bg-[#F5F5F7]' },
     task_deadline: { label: 'Task Deadline', color: '#000000', border: 'border-[#E5E5E7]', bg: 'bg-[#F5F5F7]' }
   };
 
@@ -545,21 +544,6 @@ export const CalendarView: React.FC = () => {
                 </div>
               )}
 
-              {selectedEvent.sourceMeetingId && (
-                <div className="pt-2">
-                  <button
-                    onClick={() => {
-                      setSelectedEvent(null);
-                      setActiveTab('meetings');
-                    }}
-                    className="w-full py-2.5 border border-[#E5E5E7] hover:bg-[#F5F5F7] rounded-full text-black text-xs font-medium flex items-center justify-center gap-2 transition-all"
-                  >
-                    <Users size={14} />
-                    <span>Open Linked Meeting Notes & Action Items</span>
-                  </button>
-                </div>
-              )}
-
               {selectedEvent.sourceTaskId && (
                 <div className="pt-2">
                   <button
@@ -609,7 +593,7 @@ export const CalendarView: React.FC = () => {
                 <h3 className="text-xl font-serif font-medium text-black">
                   Schedule Event.
                 </h3>
-                <p className="text-xs text-[#6E6E73] mt-0.5">Add an operational meeting, deadline, or milestone.</p>
+                <p className="text-xs text-[#6E6E73] mt-0.5">Add a client call, delivery deadline, or milestone.</p>
               </div>
               <button
                 type="button"
@@ -653,7 +637,7 @@ export const CalendarView: React.FC = () => {
                   >
                     <option value="team">Team Shared</option>
                     <option value="personal">Personal Schedule</option>
-                    <option value="meeting">War Room Meeting</option>
+                    <option value="meeting">Client / Strategy Call</option>
                   </select>
                 </div>
               </div>
@@ -699,7 +683,7 @@ export const CalendarView: React.FC = () => {
                     type="text"
                     value={newLocation}
                     onChange={(e) => setNewLocation(e.target.value)}
-                    placeholder="Lab Pod 1 or Secure Link"
+                    placeholder="DaaS Studio or Call Link"
                     className="w-full bg-[#F5F5F7] border border-[#E5E5E7] rounded-xl px-3.5 py-2 text-black placeholder-[#6E6E73] focus:outline-none focus:border-black focus:bg-white transition-all"
                   />
                 </div>
